@@ -3,7 +3,7 @@
 #include <string.h>
 
 #define LIB_PDF_DEBUG    1
-#define LIB_PDF_DEBUG_LL 1
+//#define LIB_PDF_DEBUG_LL 1
 #define LIB_PDF_ERROR    1
 
 #ifdef WIN32
@@ -21,6 +21,7 @@
 #include "intlib.h"
 #include "unimap.h"
 #include "enclib.h"
+//#include "fontlib.h"
 
 #define LIB_PDF_ENCODING    NULL
 #define LIB_PDF_TITLE       NULL
@@ -2193,7 +2194,8 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
     //len += fprintf(ctx->out, "%d 0 obj << /Type /Font /Subtype /%s /BaseFont /%s ", ref, font_subtype, font_name);
 
     len += fprintf(ctx->out, "%d 0 obj << /Type /Font /BaseFont /%s", ref, font_name);
-    len += fprintf(ctx->out, " /Subtype /%s", font_subtype);
+    //len += fprintf(ctx->out, "%d 0 obj << /Type /Font /BaseFont /%s", ref, "Arial");
+    len += fprintf(ctx->out, " /Subtype /%s", font_subtype);  // REM-1
 
     next_ref = ref;
     if (use_font_descriptor) {
@@ -2204,10 +2206,10 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
     // ToUnicode
     if (use_unicode && use_cmap) {
 
-        //len += fprintf(ctx->out, " /Subtype /%s", "Type0");
+        //len += fprintf(ctx->out, " /Subtype /%s", "Type0");  // ROL-1
         //len += fprintf(ctx->out, " /Subtype /%s", "Type1");
         //len += fprintf(ctx->out, " /Subtype /%s", "TrueType");
-        //len += fprintf(ctx->out, " /Encoding /%s", "Identity-H");
+        //len += fprintf(ctx->out, " /Encoding /%s", "Identity-H"); // ROL-2
 
         //next_ref = ref;
         //if (use_font_descriptor) {
@@ -2266,6 +2268,7 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
         }
 
         len += fprintf(ctx->out, "/FontName /%s\n", font_name);
+        //len += fprintf(ctx->out, "/FontName /%s\n", "Arial");
         len += fprintf(ctx->out, "/ItalicAngle 0\n");
         len += fprintf(ctx->out, "/StemV 80\n");
         len += fprintf(ctx->out, ">> endobj\n");
@@ -2355,6 +2358,7 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
             len += fprintf(ctx->out, "%c", font_data[i]);
         }
 
+        len += fprintf(ctx->out, "\n");   // NEW-1
         len += fprintf(ctx->out, "endstream\n");
         len += fprintf(ctx->out, "endobj\n");
 

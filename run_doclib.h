@@ -147,8 +147,10 @@ typedef struct run_doc_context_t {
     RUN_DOC_CONTEXT
 } run_doc_context_t;
 
-
-static bool _isdigit(char c) {
+/**
+ * Return true if char in '0'..'9'
+ */
+static bool _is_digit(char c) {
     return c == '0' 
     || c == '1'
     || c == '2'
@@ -173,7 +175,7 @@ static bool lib_is_digit(const char* str) {
 
     const char* ptr = str;
     while (*ptr != '\0') {
-        if (!_isdigit(*ptr)) {
+        if (!_is_digit(*ptr)) {
             return false;
         }
         ptr++;
@@ -221,7 +223,7 @@ inline static const char* lib_defs(const char* s1, const char* s2) {
     return s1 ? s1 : s2;
 }
 
-////
+//// STRLIB: BEGIN
 
 // strstr
 
@@ -283,7 +285,9 @@ const char* lib_stristr(const char* str, const char* find) {
 
 ////
 
-static bool _lib_strin(const char* str, const char* find, bool icase) {
+// strlib: candiadate
+
+static bool lib_strincase(const char* str, const char* find, bool icase) {
     if (!str || !find) {
         return false;
     }
@@ -328,12 +332,14 @@ static bool _lib_strin(const char* str, const char* find, bool icase) {
     return is_start && is_end;
 }
 
+// strlib: candiadate
 static bool lib_strin(const char* str, const char* find) {
-    return _lib_strin(str, find, false);
+    return lib_strincase(str, find, false);
 }
 
+// strlib: candiadate
 static bool lib_striin(const char* str, const char* find) {
-    return _lib_strin(str, find, true);
+    return lib_strincase(str, find, true);
 }
 
 ////
@@ -405,6 +411,8 @@ int lib_stricmp(const char* str1, const char* str2) {
 int lib_strieq(const char* str1, const char* str2) {
     return lib_stricmp(str1, str2) == 0;
 }
+
+//// STRLIB: END
 
 ////
 
