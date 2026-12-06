@@ -2,22 +2,73 @@
 #define PLAZMA_LIB_FONT_H
 
 #include <stdlib.h>
+#include <stdio.h>
 #include <stdint.h>
 
 ////////////////////////////////////////////////////////////////////////////
 
+// RAW FONT
+typedef struct font_t {
+    char name[64];
+    bool is_ttf;
+    
+    // TTF: raw table copies kept for glyph lookups at text-add time
+    uint8_t* cmap_data;     // copy of best format-4 cmap subtable
+    uint32_t cmap_data_len;
+    uint8_t* hmtx_data;     // copy of hmtx table
+    uint32_t hmtx_data_len;
+    uint16_t num_h_metrics; // from hhea
+    int units_per_em;       // from head
+
+    // OBJ
+    int index;
+    int descriptor_index;   // index of OBJ_font_descriptor
+    int cid_font_index;     // index of OBJ_cid_font descendant
+} font_t;
+
+// RAW CID FONT
+typedef struct cid_font_t {
+    char font_name[64];
+    int default_width;      // /DW: PDF width (thousandths/em) for unlisted glyphs
+    uint16_t* glyph_widths; // per-glyph PDF width; num_h_metrics entries
+    uint16_t num_h_metrics;
+
+    // OBJ
+    int descriptor_index;   // index of OBJ_font_descriptor
+} cid_font_t;
+
+// RAW FONT DESCRIPTOR
+typedef struct font_descriptor_t {
+    char font_name[64];
+    int flags;
+    float bbox[4];          // [xmin, ymin, xmax, ymax] in 1000/em units
+    float italic_angle;
+    float ascent;
+    float descent;
+    float cap_height;
+    float stem_v;
+
+    // OBJ
+    int stream_index;       // index of OBJ_stream
+    //int font_file_index;    // index of stream object with embedded font
+} font_descriptor_t;
+
 // PDF Document structure
-struct pdf_doc {
+typedef struct pdf_doc {
     char errstr[128];       // Error string (message)
     int errval;             // Error value
     float width;            // PDF Document width
     float height;           // PDF Document height
 
+    font_t* font;
+    cid_font_t* cid_font;
+    font_descriptor_t* font_descriptor;
+
     //struct flexarray objects;
     //struct pdf_object *current_font;
     //struct pdf_object *last_objects[OBJ_count];
     //struct pdf_object *first_objects[OBJ_count];
-};
+} pdf_doc;
 
 static uint16_t ttf_be16(const uint8_t* p);
 
@@ -28,8 +79,8 @@ static int16_t ttf_bes16(const uint8_t* p);
 static void ttf_extract_name(const uint8_t* name_table, size_t table_len, char* out, size_t out_len);
 
 static const char* pdf_set_font_ttf(struct pdf_doc* pdf, const char* path);
-static const char* pdf_set_font_ttf_file(struct pdf_doc* pdf, FILE *fp, const char* path);
 
+static const char* pdf_set_font_ttf_file(struct pdf_doc* pdf, FILE *fp, const char* path);
 
 static const uint8_t* ttf_find_table(const uint8_t* data, size_t data_len, const char* tag, uint32_t* table_len);
 
@@ -87,7 +138,7 @@ static int pdf_set_err(struct pdf_doc* doc, int errval, const char* buf, ...) {
 /**
  * Gets an error fro the PDF Document
  */
-const char* pdf_get_err(const struct pdf_doc* pdf, int* errval) {
+const char* pdf_get_err(const pdf_doc* pdf, int* errval) {
     if (!pdf)
         return NULL;
     if (pdf->errstr[0] == '\0')
@@ -155,7 +206,7 @@ static void ttf_extract_name(const uint8_t* name_table, size_t table_len, char* 
     }
 }
 
-const char* pdf_set_font_ttf(struct pdf_doc* pdf, const char* path) {
+const char* pdf_set_font_ttf(pdf_doc* pdf, const char* path) {
     FILE *fp = fopen(path, "rb");
     if (!fp) {
         pdf_set_err(pdf, -errno, "Unable to open font file '%s': %s", path, strerror(errno));
@@ -166,15 +217,25 @@ const char* pdf_set_font_ttf(struct pdf_doc* pdf, const char* path) {
     return res;
 }
 
-const char* pdf_set_font_ttf_file(struct pdf_doc* pdf, FILE* fp, const char* path) {
-    uint8_t *font_data;
+const char* pdf_set_font_ttf_file(pdf_doc* pdf, FILE* fp, const char* path) {
+    uint8_t* font_data;
     size_t font_data_len;
-    struct pdf_object *font_obj, *descriptor_obj, *stream_obj, *cid_obj;
+
+    //struct pdf_object *font_obj, *descriptor_obj, *stream_obj, *cid_obj;
+
+    font_t* font;
+    font_descriptor_t* font_descriptor;
+    cid_font_t* cid_font;
+
     int last_font_index = 0;
+
     uint32_t sfVersion;
+
+    // Tables
     uint32_t head_len = 0, hhea_len = 0, hmtx_len = 0;
     uint32_t cmap_len = 0, os2_len = 0, post_len = 0, name_len = 0;
     const uint8_t *head, *hhea, *hmtx, *cmap, *os2, *post, *name_table;
+
     uint16_t units_per_em, numberOfHMetrics;
     int16_t xMin, yMin, xMax, yMax;
     uint16_t macStyle;
@@ -184,20 +245,20 @@ const char* pdf_set_font_ttf_file(struct pdf_doc* pdf, FILE* fp, const char* pat
     float ascent, descent, cap_height, italic_angle, stem_v;
     int flags;
     char font_name[64];
+
+    // FONT DATA
     fseek(fp, 0, SEEK_END);
     long fsize = ftell(fp);
     fseek(fp, 0, SEEK_SET);
+
     if (fsize < 0) {
-        pdf_set_err(pdf, -errno, "Unable to stat font file '%s': %s", path,
-                    strerror(errno));
+        pdf_set_err(pdf, -errno, "Unable to stat font file '%s': %s", path, strerror(errno));
         return NULL;
     }
-    font_data_len = (size_t)fsize;
-    font_data = (uint8_t *)malloc(font_data_len);
+    font_data_len = (size_t) fsize;
+    font_data = (uint8_t*) malloc(font_data_len);
     if (!font_data) {
-        pdf_set_err(pdf, -ENOMEM,
-                    "Unable to allocate %zu bytes for font '%s'",
-                    font_data_len, path);
+        pdf_set_err(pdf, -ENOMEM, "Unable to allocate %zu bytes for font '%s'", font_data_len, path);
         return NULL;
     }
     if (fread(font_data, 1, font_data_len, fp) != font_data_len) {
@@ -208,21 +269,20 @@ const char* pdf_set_font_ttf_file(struct pdf_doc* pdf, FILE* fp, const char* pat
 
     if (font_data_len < 12) {
         free(font_data);
-        pdf_set_err(pdf, -EINVAL,
-                    "Font file '%s' is too small to be a TrueType font",
-                    path);
+        pdf_set_err(pdf, -EINVAL, "Font file '%s' is too small to be a TrueType font", path);
         return NULL;
     }
+
+    // FONT VERSION
     sfVersion = ttf_be32(font_data);
     // TrueType fonts have sfVersion 0x00010000 or 'true' (0x74727565)
     if (sfVersion != 0x00010000u && sfVersion != 0x74727565u) {
         free(font_data);
-        pdf_set_err(pdf, -EINVAL,
-                    "File '%s' is not a TrueType font (version 0x%08x)", path,
-                    sfVersion);
+        pdf_set_err(pdf, -EINVAL, "File '%s' is not a TrueType font (version 0x%08x)", path, sfVersion);
         return NULL;
     }
 
+    // FONT TABLES
     head = ttf_find_table(font_data, font_data_len, "head", &head_len);
     hhea = ttf_find_table(font_data, font_data_len, "hhea", &hhea_len);
     hmtx = ttf_find_table(font_data, font_data_len, "hmtx", &hmtx_len);
@@ -233,8 +293,7 @@ const char* pdf_set_font_ttf_file(struct pdf_doc* pdf, FILE* fp, const char* pat
 
     if (!head || head_len < 54 || !hhea || hhea_len < 36 || !hmtx || !cmap) {
         free(font_data);
-        pdf_set_err(pdf, -EINVAL,
-                    "Font '%s' is missing required TrueType tables", path);
+        pdf_set_err(pdf, -EINVAL, "Font '%s' is missing required TrueType tables", path);
         return NULL;
     }
 
@@ -271,19 +330,15 @@ const char* pdf_set_font_ttf_file(struct pdf_doc* pdf, FILE* fp, const char* pat
     }
 
     // Compute ascent, descent, cap height in PDF units (1000/em)
-    ascent = (float)(ascender_os2 != 0 ? ascender_os2 : ascender) * 1000.0f /
-             (float)units_per_em;
-    descent = (float)(descender_os2 != 0 ? descender_os2 : descender) *
-              1000.0f / (float)units_per_em;
-    cap_height = cap_height_val != 0
-                     ? (float)cap_height_val * 1000.0f / (float)units_per_em
-                     : ascent * 0.7f;
+    ascent = (float) (ascender_os2 != 0 ? ascender_os2 : ascender) * 1000.0f / (float) units_per_em;
+    descent = (float) (descender_os2 != 0 ? descender_os2 : descender) * 1000.0f / (float) units_per_em;
+    cap_height = cap_height_val != 0 ? (float) cap_height_val * 1000.0f / (float) units_per_em : ascent * 0.7f;
 
     // Parse post table for italic angle (16.16 fixed-point)
     italic_angle = 0.0f;
     if (post && post_len >= 12) {
-        int32_t ia_fixed = (int32_t)ttf_be32(post + 4);
-        italic_angle = (float)ia_fixed / 65536.0f;
+        int32_t ia_fixed = (int32_t) ttf_be32(post + 4);
+        italic_angle = (float) ia_fixed / 65536.0f;
     }
 
     // Compute font descriptor flags
@@ -302,8 +357,8 @@ const char* pdf_set_font_ttf_file(struct pdf_doc* pdf, FILE* fp, const char* pat
     // Extract PostScript name from the name table, fall back to filename
     font_name[0] = '\0';
     if (name_table && name_len > 0)
-        ttf_extract_name(name_table, (size_t)name_len, font_name,
-                         sizeof(font_name));
+        ttf_extract_name(name_table, (size_t)name_len, font_name, sizeof(font_name));
+
     if (font_name[0] == '\0') {
         const char *base = strrchr(path, '/');
         const char *name_src = base ? base + 1 : path;
@@ -334,28 +389,27 @@ const char* pdf_set_font_ttf_file(struct pdf_doc* pdf, FILE* fp, const char* pat
     // Find the best cmap format-4 subtable and make a copy for runtime
     // lookups
     uint16_t cmap_subtable_len = 0;
-    const uint8_t *cmap_subtable =
-        ttf_find_cmap_subtable(cmap, (size_t)cmap_len, &cmap_subtable_len);
+    const uint8_t* cmap_subtable = ttf_find_cmap_subtable(cmap, (size_t) cmap_len, &cmap_subtable_len);
+
     if (!cmap_subtable || cmap_subtable_len == 0 ||
         cmap_subtable_len > font_data_len) {
         free(font_data);
-        pdf_set_err(pdf, -EINVAL, "Font '%s' has no usable cmap subtable",
-                    path);
+        pdf_set_err(pdf, -EINVAL, "Font '%s' has no usable cmap subtable", path);
         return NULL;
     }
-    uint8_t *cmap_copy = (uint8_t *)malloc(cmap_subtable_len);
+
+    uint8_t* cmap_copy = (uint8_t*) malloc(cmap_subtable_len);
     if (!cmap_copy) {
         free(font_data);
-        pdf_set_err(pdf, -ENOMEM,
-                    "Unable to allocate cmap subtable for font '%s'", path);
+        pdf_set_err(pdf, -ENOMEM, "Unable to allocate cmap subtable for font '%s'", path);
         return NULL;
     }
+
     // ensure subtable fits in cmap bounds safely before blind copy
     if (cmap_subtable_len > (cmap + cmap_len) - cmap_subtable) {
         free(cmap_copy);
         free(font_data);
-        pdf_set_err(pdf, -EINVAL, "Font '%s' cmap subtable length invalid",
-                    path);
+        pdf_set_err(pdf, -EINVAL, "Font '%s' cmap subtable length invalid", path);
         return NULL;
     }
     memcpy(cmap_copy, cmap_subtable, cmap_subtable_len);
@@ -368,12 +422,11 @@ const char* pdf_set_font_ttf_file(struct pdf_doc* pdf, FILE* fp, const char* pat
     }
 
     // Make a copy of the hmtx table for runtime advance-width lookups
-    uint8_t *hmtx_copy = (uint8_t *)malloc(hmtx_len);
+    uint8_t* hmtx_copy = (uint8_t*) malloc(hmtx_len);
     if (!hmtx_copy) {
         free(cmap_copy);
         free(font_data);
-        pdf_set_err(pdf, -ENOMEM,
-                    "Unable to allocate hmtx table for font '%s'", path);
+        pdf_set_err(pdf, -ENOMEM, "Unable to allocate hmtx table for font '%s'", path);
         return NULL;
     }
     memcpy(hmtx_copy, hmtx, hmtx_len);
@@ -386,29 +439,26 @@ const char* pdf_set_font_ttf_file(struct pdf_doc* pdf, FILE* fp, const char* pat
         free(hmtx_copy);
         free(cmap_copy);
         free(font_data);
-        pdf_set_err(pdf, -EINVAL, "Font '%s' has invalid numberOfHMetrics",
-                    path);
+        pdf_set_err(pdf, -EINVAL, "Font '%s' has invalid numberOfHMetrics", path);
         return NULL;
     }
-    uint16_t *glyph_widths =
-        (uint16_t *)calloc(numberOfHMetrics, sizeof(uint16_t));
+
+    uint16_t* glyph_widths = (uint16_t*) calloc(numberOfHMetrics, sizeof(uint16_t));
     if (!glyph_widths) {
         free(hmtx_copy);
         free(cmap_copy);
         free(font_data);
-        pdf_set_err(pdf, -ENOMEM,
-                    "Unable to allocate glyph widths for font '%s'", path);
+        pdf_set_err(pdf, -ENOMEM, "Unable to allocate glyph widths for font '%s'", path);
         return NULL;
     }
+
     for (uint16_t g = 0; g < numberOfHMetrics; g++) {
-        uint16_t advance =
-            ttf_hmtx_advance(hmtx, hmtx_len, g, numberOfHMetrics);
-        glyph_widths[g] =
-            (uint16_t)((unsigned)advance * 1000u / (unsigned)units_per_em);
+        uint16_t advance = ttf_hmtx_advance(hmtx, hmtx_len, g, numberOfHMetrics);
+        glyph_widths[g] = (uint16_t) ((unsigned) advance * 1000u / (unsigned) units_per_em);
     }
     // Default width = advance of the last hmtx entry (applies to all glyphs
     // beyond numberOfHMetrics)
-    int default_width = (int)glyph_widths[numberOfHMetrics - 1];
+    int default_width = (int) glyph_widths[numberOfHMetrics - 1];
 
     // Create the embedded font file stream
     // OHA-2-BEGIN
@@ -442,79 +492,82 @@ const char* pdf_set_font_ttf_file(struct pdf_doc* pdf, FILE* fp, const char* pat
     // Create the font descriptor object
     //OHA-3-BEGIN
     //descriptor_obj = pdf_add_object(pdf, OBJ_font_descriptor);
-    //if (!descriptor_obj) {
-    //    free(glyph_widths);
-    //    free(hmtx_copy);
-    //    free(cmap_copy);
-    //    return NULL;
-    //}
-    //strncpy(descriptor_obj->font_descriptor.font_name, font_name,
-    //        sizeof(descriptor_obj->font_descriptor.font_name) - 1);
-    //descriptor_obj->font_descriptor
-    //    .font_name[sizeof(descriptor_obj->font_descriptor.font_name) - 1] =
-    //    '\0';
-    //descriptor_obj->font_descriptor.flags = flags;
-    //descriptor_obj->font_descriptor.bbox[0] =
-    //    (float)xMin * 1000.0f / (float)units_per_em;
-    //descriptor_obj->font_descriptor.bbox[1] =
-    //    (float)yMin * 1000.0f / (float)units_per_em;
-    //descriptor_obj->font_descriptor.bbox[2] =
-    //    (float)xMax * 1000.0f / (float)units_per_em;
-    //descriptor_obj->font_descriptor.bbox[3] =
-    //    (float)yMax * 1000.0f / (float)units_per_em;
-    //descriptor_obj->font_descriptor.italic_angle = italic_angle;
-    //descriptor_obj->font_descriptor.ascent = ascent;
-    //descriptor_obj->font_descriptor.descent = descent;
-    //descriptor_obj->font_descriptor.cap_height = cap_height;
-    //descriptor_obj->font_descriptor.stem_v = stem_v;
-    //descriptor_obj->font_descriptor.font_file_index = stream_obj->index;
+    font_descriptor = (font_descriptor_t*) malloc(sizeof(font_descriptor_t));
+    if (!font_descriptor) {
+        free(glyph_widths);
+        free(hmtx_copy);
+        free(cmap_copy);
+        //free(font_data);
+        return NULL;
+    }
+
+    strncpy(font_descriptor->font_name, font_name, sizeof(font_descriptor->font_name) - 1);
+    font_descriptor->font_name[sizeof(font_descriptor->font_name) - 1] = '\0';
+
+    font_descriptor->flags = flags;
+    font_descriptor->bbox[0] = (float) xMin * 1000.0f / (float) units_per_em;
+    font_descriptor->bbox[1] = (float) yMin * 1000.0f / (float) units_per_em;
+    font_descriptor->bbox[2] = (float) xMax * 1000.0f / (float) units_per_em;
+    font_descriptor->bbox[3] = (float) yMax * 1000.0f / (float) units_per_em;
+
+    font_descriptor->italic_angle = italic_angle;
+    font_descriptor->ascent = ascent;
+    font_descriptor->descent = descent;
+    font_descriptor->cap_height = cap_height;
+    font_descriptor->stem_v = stem_v;
+
+    //descriptor_obj->font_file_index = stream_obj->index;
     //OHA-3-END
 
     // Create the CIDFont (Type2) descendant object
     //OHA-4-BEGIN
     //cid_obj = pdf_add_object(pdf, OBJ_cid_font);
-    //if (!cid_obj) {
-    //    free(glyph_widths);
-    //    free(hmtx_copy);
-    //    free(cmap_copy);
-    //    return NULL;
-    //}
+    cid_font = (cid_font_t*) malloc(sizeof(cid_font_t));
+    if (!cid_font) {
+        free(glyph_widths);
+        free(hmtx_copy);
+        free(cmap_copy);
+        //free(font_data);
+        return NULL;
+    }
 
-    //strncpy(cid_obj->cid_font.font_name, font_name,
-    //        sizeof(cid_obj->cid_font.font_name) - 1);
-    //cid_obj->cid_font.font_name[sizeof(cid_obj->cid_font.font_name) - 1] =
-    //    '\0';
-    //cid_obj->cid_font.descriptor_index = descriptor_obj->index;
-    //cid_obj->cid_font.default_width = default_width;
-    //cid_obj->cid_font.glyph_widths = glyph_widths;
-    //cid_obj->cid_font.num_h_metrics = numberOfHMetrics;
+    strncpy(cid_font->font_name, font_name, sizeof(cid_font->font_name) - 1);
+    cid_font->font_name[sizeof(cid_font->font_name) - 1] = '\0';\
 
+    cid_font->default_width = default_width;
+    cid_font->glyph_widths = glyph_widths;
+    cid_font->num_h_metrics = numberOfHMetrics;
+    //cid_obj->descriptor_index = descriptor_obj->index;
+    
     // Create the Type0 (composite) font dictionary object
     //font_obj = pdf_add_object(pdf, OBJ_font);
-    //if (!font_obj) {
-    //    free(hmtx_copy);
-    //    free(cmap_copy);
-    //    return NULL;
-    //}
+    font = (font_t*) malloc(sizeof(font_t));
+    if (!font) {
+        free(hmtx_copy);
+        free(cmap_copy);
+        return NULL;
+    }
 
-    //strncpy(font_obj->font.name, font_name, sizeof(font_obj->font.name) - 1);
-    //font_obj->font.name[sizeof(font_obj->font.name) - 1] = '\0';
-    //font_obj->font.index = last_font_index + 1;
-    //font_obj->font.is_ttf = true;
-    //font_obj->font.cmap_data = cmap_copy;
-    //font_obj->font.cmap_data_len = cmap_subtable_len;
-    //font_obj->font.hmtx_data = hmtx_copy;
-    //font_obj->font.hmtx_data_len = hmtx_len;
-    //font_obj->font.num_h_metrics = numberOfHMetrics;
-    //font_obj->font.units_per_em = units_per_em;
-    //font_obj->font.descriptor_index = descriptor_obj->index;
-    //font_obj->font.cid_font_index = cid_obj->index;
+    strncpy(font->name, font_name, sizeof(font->name) - 1);
+    font->name[sizeof(font->name) - 1] = '\0';
+
+    font->is_ttf = true;
+    font->cmap_data = cmap_copy;
+    font->cmap_data_len = cmap_subtable_len;
+    font->hmtx_data = hmtx_copy;
+    font->hmtx_data_len = hmtx_len;
+    font->num_h_metrics = numberOfHMetrics;
+    font->units_per_em = units_per_em;
+
+    //font->index = last_font_index + 1;
+    //font->descriptor_index = descriptor_obj->index;
+    //font->cid_font_index = cid_obj->index;
 
     //pdf->current_font = font_obj;
-    //return font_obj->font.name;
+    return font->name;
     //OHA-3-END
 
-    return NULL;
+    //return NULL;
 }
 
 ////////////////////////////////////////////////////////////////////////////

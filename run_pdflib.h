@@ -21,7 +21,7 @@
 #include "intlib.h"
 #include "unimap.h"
 #include "enclib.h"
-//#include "fontlib.h"
+#include "fontlib.h"
 
 #define LIB_PDF_ENCODING    NULL
 #define LIB_PDF_TITLE       NULL
@@ -1351,6 +1351,10 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
     fprintf(stderr, ">> Processing font file: start\n");
     #endif
 
+    // CHECK FONTLIB
+    char* errmsg = pdf_get_err(NULL, NULL);
+    fprintf(stderr, ">> Check FontLib: %s\n", errmsg);
+    
     if (font_file_name == NULL) {
 
         #ifdef LIB_PDF_DEBUG
@@ -1382,6 +1386,14 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
             use_embedded = true;
         }
         if (use_embedded) {
+
+
+            pdf_doc pdf;
+            char* ttf_font_name = pdf_set_font_ttf(&pdf, font_file_name);
+
+            #ifdef LIB_PDF_DEBUG
+            fprintf(stderr, ">> Read font TTF: %s\n", ttf_font_name);
+            #endif
 
             #ifdef LIB_PDF_DEBUG
             fprintf(stderr, ">> Reading font file: start\n");
