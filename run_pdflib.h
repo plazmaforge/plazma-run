@@ -39,9 +39,10 @@
 #define LIB_PDF_FONT_WIDTHS_TYPE_DEF   LIB_PDF_FONT_WIDTHS_TYPE_EXT
 
 #define LIB_PDF_FONT_CMAP_TYPE_NONE    0  // None
-#define LIB_PDF_FONT_CMAP_TYPE_INT     1  // PDF documnt
-#define LIB_PDF_FONT_CMAP_TYPE_EXT     2  // External file
-#define LIB_PDF_FONT_CMAP_TYPE_FONT    3  // Font file
+#define LIB_PDF_FONT_CMAP_TYPE_INT     1  // CMAP in PDF documnt   (internal)
+#define LIB_PDF_FONT_CMAP_TYPE_PREDEF  11 // CMAP in PDF documnt   (internal and predefined: 256 only)
+#define LIB_PDF_FONT_CMAP_TYPE_EXT     2  // CMAP in External file (external)
+#define LIB_PDF_FONT_CMAP_TYPE_FONT    3  // CMAP in Font file     (external and font file)
 #define LIB_PDF_FONT_CMAP_TYPE_DEF     LIB_PDF_FONT_CMAP_TYPE_NONE
 
 static const int helvetica[] = {
@@ -130,7 +131,7 @@ typedef struct run_pdf_config_t {
     RUN_DOC_CONFIG
     bool use_unicode;
     bool use_cmap;
-    bool use_cmap_predef;
+    //bool use_cmap_predef;
 
     int font_widths_type;
     int font_cmap_type;
@@ -147,7 +148,7 @@ typedef struct run_pdf_context_t {
     RUN_DOC_CONTEXT
     bool use_unicode;
     bool use_cmap;
-    bool use_cmap_predef;
+    //bool use_cmap_predef;
 
     int font_widths_type;
     int font_cmap_type;
@@ -265,7 +266,7 @@ static int lib_pdf_init(run_pdf_config_t* cnf) {
     }
     cnf->use_unicode      = false;
     cnf->use_cmap         = false;
-    cnf->use_cmap_predef  = false;
+    //cnf->use_cmap_predef  = false;
 
     cnf->font_widths_type = LIB_PDF_FONT_WIDTHS_TYPE_DEF;
     cnf->font_cmap_type   = LIB_PDF_FONT_CMAP_TYPE_DEF;
@@ -305,7 +306,7 @@ static int lib_pdf_ctx_init(run_pdf_config_t* cnf, run_pdf_context_t* ctx) {
 
     ctx->use_unicode      = cnf->use_unicode;
     ctx->use_cmap         = cnf->use_cmap;
-    ctx->use_cmap_predef  = cnf->use_cmap_predef;
+    //ctx->use_cmap_predef  = cnf->use_cmap_predef;
 
     ctx->use_embedded     = cnf->use_embedded;
     ctx->font_file_name   = cnf->font_file_name;
@@ -686,6 +687,32 @@ static int _print_idx(run_pdf_context_t* ctx, int idx, bool out_mode) {
     }
 }
 
+/**
+ * Print char (non unicode symbol)
+ */
+static int _print_icode(run_pdf_context_t* ctx, int icode, bool out_mode) {
+    if (out_mode) {
+        if (icode == '(') {
+            return fprintf(ctx->out, "\\(");
+        } else if (icode == ')') {
+            return fprintf(ctx->out, "\\)");
+        } else {
+            return fprintf(ctx->out, "%c", (char) icode);
+        }
+    } else {
+        if (icode == '(') {
+            return 2;
+        } else if (icode == ')') {
+            return 2;
+        } else {
+            return 1;
+        }
+    }
+}
+
+/**
+ * Print char (non unicode symbol)
+ */
 static int _print_ucode(run_pdf_context_t* ctx, uint32_t ucode, bool out_mode) {
     if (out_mode) {
         if (ucode == '(') {
@@ -705,6 +732,7 @@ static int _print_ucode(run_pdf_context_t* ctx, uint32_t ucode, bool out_mode) {
         }
     }
 }
+
 
 static int _line_add(lib_pdf_line_t* line, lib_pdf_char_t* p, int font_size) {
 
@@ -765,12 +793,15 @@ static int _line_flush(run_pdf_context_t* ctx, lib_pdf_line_t* line, bool out_mo
     }
     int size = line->len;
     int len = 0;
+
     if (ctx->use_unicode) {
+        // For unicode print special index
         for (int k = 0; k < size; k++) {
             int idx = line->buf[k].idx;
             len += _print_idx(ctx, idx, out_mode);
         }
     } else {
+        // Print char (non unicode symbol)
         for (int k = 0; k < size; k++) {
             uint32_t ucode = line->buf[k].ucode;
             len += _print_ucode(ctx, ucode, out_mode);
@@ -1377,9 +1408,9 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
     int margin_bottom  = margin;
     int line_offset    = 18; // by default: font size = 12 pt, line offset = font size x 1.5
 
-    const char* encoding = ctx->encoding;
-    int encoding_id      = ctx->encoding_id;
-    bool use_unicode     = ctx->use_unicode;
+    const char* encoding       = ctx->encoding;
+    int encoding_id            = ctx->encoding_id;
+    bool use_unicode           = ctx->use_unicode;
 
     //>>
     bool use_resolver          = true;
@@ -1588,7 +1619,7 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
 
     bool use_break_line;    // Use break line       : when (line_width > body_width)
     bool use_cmap;          // Use CMap
-    bool use_predef;        // Use CMap predef mode
+    bool use_cmap_predef;   // Use CMap predef mode
     bool use_widths;        // Use CMap widths
 
     // Init
@@ -1613,25 +1644,51 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
     int ucode           = 0; // uni code (code point)
     int next            = 0; // next uni code (code point)
     int seq             = 0; // sequence of char
-    char* data = ctx->data;
+    char* data          = ctx->data;
 
-    use_break_line = true;
-    use_cmap       = use_unicode || use_break_line;
-    use_predef     = use_unicode;
+    use_break_line      = true;
 
+    //use_cmap            = use_unicode || use_break_line;
+    //use_cmap_predef     = use_unicode;
     //if (ctx->use_cmap) {
-        use_cmap = true;
+    //    use_cmap = true;
     //}
 
-    int body_width = content_width * 1000; // width in 1/1000 pt
+    int cmap_type = LIB_PDF_FONT_CMAP_TYPE_DEF;
+    if (   ctx->font_cmap_type == LIB_PDF_FONT_CMAP_TYPE_NONE 
+        || ctx->font_cmap_type == LIB_PDF_FONT_CMAP_TYPE_INT
+        || ctx->font_cmap_type == LIB_PDF_FONT_CMAP_TYPE_PREDEF
+        || ctx->font_cmap_type == LIB_PDF_FONT_CMAP_TYPE_EXT
+        || ctx->font_cmap_type == LIB_PDF_FONT_CMAP_TYPE_FONT
+    ) {
+        cmap_type = ctx->font_cmap_type;
+    }
+
+    if (cmap_type == LIB_PDF_FONT_CMAP_TYPE_NONE) {
+
+        // Need "glyph_id" or "widths" for "break line"
+        bool need_cmap = use_unicode || use_break_line;
+        if (need_cmap) {
+            //if (font_file_name != NULL) {
+            //    cmap_type = LIB_PDF_FONT_CMAP_TYPE_FONT;
+            //}
+            cmap_type = LIB_PDF_FONT_CMAP_TYPE_PREDEF;
+        }
+    }
+
+    use_cmap            = cmap_type > 0;
+    use_cmap_predef     = cmap_type == LIB_PDF_FONT_CMAP_TYPE_PREDEF;
+
+    int body_width      = content_width * 1000; // width in 1/1000 pt
 
     #ifdef LIB_PDF_DEBUG
     fprintf(stderr, "\n");
-    fprintf(stderr, ">> use_predef     : %s\n", (use_predef ? "true" : "false"));
     fprintf(stderr, ">> use_break_line : %s\n", (use_break_line ? "true" : "false"));
-    fprintf(stderr, ">> use_cmap       : %s\n", (use_cmap ? "true" : "false"));
     fprintf(stderr, ">> content_width  : %d\n", content_width);
     fprintf(stderr, ">> body_width     : %d\n", body_width);
+    fprintf(stderr, ">> use_cmap       : %s\n", (use_cmap ? "true" : "false"));
+    fprintf(stderr, ">> use_predef     : %s\n", (use_cmap_predef ? "true" : "false"));
+
     #endif
 
     if (use_cmap) {
@@ -1641,9 +1698,9 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
         #endif
 
         cmap = _cmap_new(256);
-        cmap->use_predef = use_predef;
+        cmap->use_predef = use_cmap_predef;
         
-        if (use_predef) {
+        if (use_cmap_predef) {
 
             #ifdef LIB_PDF_DEBUG
             fprintf(stderr, ">> Processing CMap: predef = yes\n");
