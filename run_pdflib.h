@@ -23,26 +23,26 @@
 #include "enclib.h"
 #include "fontlib.h"
 
-#define LIB_PDF_ENCODING    NULL
-#define LIB_PDF_TITLE       NULL
-#define LIB_PDF_UNIT        "pt"
-#define LIB_PDF_MARGIN      "72"                 // 72 pt = 1 inch
-#define LIB_PDF_FONT_NAME   "Helvetica"
-#define LIB_PDF_FONT_STYLE  LIB_DOC_FONT_STYLE
-#define LIB_PDF_FONT_WEIGHT LIB_DOC_FONT_WEIGHT
-#define LIB_PDF_FONT_SIZE   "12"                 // 12 pt
+#define LIB_PDF_ENCODING               NULL
+#define LIB_PDF_TITLE                  NULL
+#define LIB_PDF_UNIT                   "pt"
+#define LIB_PDF_MARGIN                 "72"                 // 72 pt = 1 inch
+#define LIB_PDF_FONT_NAME              "Helvetica"
+#define LIB_PDF_FONT_STYLE             LIB_DOC_FONT_STYLE
+#define LIB_PDF_FONT_WEIGHT            LIB_DOC_FONT_WEIGHT
+#define LIB_PDF_FONT_SIZE              "12"                 // 12 pt
 
-#define LIB_PDF_WIDTHS_TYPE_NONE 0  // None
-#define LIB_PDF_WIDTHS_TYPE_INT  1  // PDF documnt
-#define LIB_PDF_WIDTHS_TYPE_EXT  2  // External file
-#define LIB_PDF_WIDTHS_TYPE_FONT 3  // Font file
-#define LIB_PDF_WIDTHS_TYPE_DEF  LIB_PDF_WIDTHS_TYPE_EXT
+#define LIB_PDF_FONT_WIDTHS_TYPE_NONE  0  // None
+#define LIB_PDF_FONT_WIDTHS_TYPE_INT   1  // PDF documnt
+#define LIB_PDF_FONT_WIDTHS_TYPE_EXT   2  // External file
+#define LIB_PDF_FONT_WIDTHS_TYPE_FONT  3  // Font file
+#define LIB_PDF_FONT_WIDTHS_TYPE_DEF   LIB_PDF_FONT_WIDTHS_TYPE_EXT
 
-#define LIB_PDF_CMAP_TYPE_NONE   0  // None
-#define LIB_PDF_CMAP_TYPE_INT    1  // PDF documnt
-#define LIB_PDF_CMAP_TYPE_EXT    2  // External file
-#define LIB_PDF_CMAP_TYPE_FONT   3  // Font file
-#define LIB_PDF_CMAP_TYPE_DEF   LIB_PDF_CMAP_TYPE_NONE
+#define LIB_PDF_FONT_CMAP_TYPE_NONE    0  // None
+#define LIB_PDF_FONT_CMAP_TYPE_INT     1  // PDF documnt
+#define LIB_PDF_FONT_CMAP_TYPE_EXT     2  // External file
+#define LIB_PDF_FONT_CMAP_TYPE_FONT    3  // Font file
+#define LIB_PDF_FONT_CMAP_TYPE_DEF     LIB_PDF_FONT_CMAP_TYPE_NONE
 
 static const int helvetica[] = {
 0, 750, 750, 750, 750, 750, 750, 750, 750, 0, 0, 750, 861, 0, 750, 750,
@@ -132,10 +132,9 @@ typedef struct run_pdf_config_t {
     bool use_cmap;
     bool use_cmap_predef;
 
-    int widths_type;
-    int cmap_type;
+    int font_widths_type;
+    int font_cmap_type;
 
-    //bool use_internal;
     bool use_embedded;
     
     const char* font_file_name;
@@ -149,10 +148,9 @@ typedef struct run_pdf_context_t {
     bool use_unicode;
     bool use_cmap;
     bool use_cmap_predef;
-    //bool use_internal;
 
-    int widths_type;
-    int cmap_type;
+    int font_widths_type;
+    int font_cmap_type;
 
     bool use_embedded;
     const char* font_file_name;
@@ -265,14 +263,14 @@ static int lib_pdf_init(run_pdf_config_t* cnf) {
     if (!cnf) {
         return 1;
     }
-    cnf->use_unicode     = false;
-    cnf->use_cmap        = false;
-    cnf->use_cmap_predef = false;
+    cnf->use_unicode      = false;
+    cnf->use_cmap         = false;
+    cnf->use_cmap_predef  = false;
 
-    //cnf->use_internal    = false;
-    cnf->widths_type     = LIB_PDF_WIDTHS_TYPE_DEF;
-    cnf->use_embedded    = false;
-    cnf->font_file_name  = NULL;
+    cnf->font_widths_type = LIB_PDF_FONT_WIDTHS_TYPE_DEF;
+    cnf->font_cmap_type   = LIB_PDF_FONT_CMAP_TYPE_DEF;
+    cnf->use_embedded     = false;
+    cnf->font_file_name   = NULL;
 
     return lib_doc_config_init((run_doc_config_t*) cnf);
 }
@@ -296,29 +294,29 @@ static int lib_pdf_ctx_init(run_pdf_config_t* cnf, run_pdf_context_t* ctx) {
     }
 
     // config -> context
-    ctx->charset         = cnf->charset;
-    ctx->encoding        = cnf->encoding;
-    ctx->encoding_id     = cnf->encoding_id;
-    ctx->title           = cnf->title;
-    ctx->margin          = cnf->margin;
-    ctx->font            = cnf->font;
-    ctx->data            = NULL;
-    ctx->size            = 0;
+    ctx->charset          = cnf->charset;
+    ctx->encoding         = cnf->encoding;
+    ctx->encoding_id      = cnf->encoding_id;
+    ctx->title            = cnf->title;
+    ctx->margin           = cnf->margin;
+    ctx->font             = cnf->font;
+    ctx->data             = NULL;
+    ctx->size             = 0;
 
-    ctx->use_unicode     = cnf->use_unicode;
-    ctx->use_cmap        = cnf->use_cmap;
-    ctx->use_cmap_predef = cnf->use_cmap_predef;
+    ctx->use_unicode      = cnf->use_unicode;
+    ctx->use_cmap         = cnf->use_cmap;
+    ctx->use_cmap_predef  = cnf->use_cmap_predef;
 
-    ctx->use_embedded    = cnf->use_embedded;
-    ctx->font_file_name  = cnf->font_file_name;
+    ctx->use_embedded     = cnf->use_embedded;
+    ctx->font_file_name   = cnf->font_file_name;
 
-    ctx->out_file_name   = cnf->out_file_name;
-    ctx->out             = cnf->out;
+    ctx->out_file_name    = cnf->out_file_name;
+    ctx->out              = cnf->out;
 
-    //ctx->use_internal    = false;
-    ctx->widths_type     = LIB_PDF_WIDTHS_TYPE_DEF;
+    ctx->font_widths_type = cnf->font_widths_type;
+    ctx->font_cmap_type   = cnf->font_cmap_type;;
     
-    ctx->font_widths     = NULL;
+    ctx->font_widths      = NULL;
 
     return lib_pdf_prepare(ctx);
 }
@@ -402,7 +400,7 @@ static lib_pdf_cmap_t* _cmap_new(size_t capacity) {
 /**
  * Create predefined CMap [0..255]
  * By default use ASCII code page.
- * Bu we can use other code pages.
+ * But we can use other code pages.
  * For example: CP1251.
  */
 static int _cmap_predef(run_pdf_context_t* ctx, lib_pdf_cmap_t* cmap) {
@@ -504,7 +502,7 @@ static int _cmap_get_width(run_pdf_context_t* ctx, lib_pdf_cmap_t* cmap, lib_pdf
     }
 
     #ifdef LIB_PDF_DEBUG_LL
-    fprintf(stderr, "   get_width: type=%d, icode=%d, ucode=%d\n", ctx->widths_type, c->icode, c->ucode);
+    fprintf(stderr, "   get_width: type=%d, icode=%d, ucode=%d\n", ctx->font_widths_type, c->icode, c->ucode);
     #endif
 
     const int* font_widths = ctx->font_widths;
@@ -518,9 +516,9 @@ static int _cmap_get_width(run_pdf_context_t* ctx, lib_pdf_cmap_t* cmap, lib_pdf
         return width;
     }
 
-    if (ctx->widths_type == LIB_PDF_WIDTHS_TYPE_INT) {
+    if (ctx->font_widths_type == LIB_PDF_FONT_WIDTHS_TYPE_INT) {
 
-       // LIB_PDF_WIDTHS_TYPE_INT: by icode [0..255]
+       // LIB_PDF_FONT_WIDTHS_TYPE_INT: by icode [0..255]
         for (int i = 0; i < 256; i++) {
             if (i == c->icode) {
                 width = font_widths[i];
@@ -530,9 +528,9 @@ static int _cmap_get_width(run_pdf_context_t* ctx, lib_pdf_cmap_t* cmap, lib_pdf
                 return width;
             }
         }
-    } else if (ctx->widths_type == LIB_PDF_WIDTHS_TYPE_EXT) {
+    } else if (ctx->font_widths_type == LIB_PDF_FONT_WIDTHS_TYPE_EXT) {
 
-        // LIB_PDF_WIDTHS_TYPE_EXT: by ucode [0..65535]
+        // LIB_PDF_FONT_WIDTHS_TYPE_EXT: by ucode [0..65535]
         for (int i = 0; i < 65536; i++) {
             if (i == c->ucode) {
                 width = font_widths[i];
@@ -542,7 +540,7 @@ static int _cmap_get_width(run_pdf_context_t* ctx, lib_pdf_cmap_t* cmap, lib_pdf
                 return width;
             }
         }
-    } else if (ctx->widths_type == LIB_PDF_WIDTHS_TYPE_FONT) {
+    } else if (ctx->font_widths_type == LIB_PDF_FONT_WIDTHS_TYPE_FONT) {
         // TODO: Not implemnted yet
     }
 
@@ -933,7 +931,7 @@ static char* lib_get_cwd() {
 
 
 /**
- * Return file name by font name
+ * Return file name (*.width) by font name
  */
 static char* _font_widths_file_name(const char* font_name) {
 
@@ -1141,7 +1139,7 @@ ssize_t _getline(char** line, size_t* cap, FILE* file) {
 }
 
 /**
- * Initialize font widts EXTERNAL (File)
+ * Initialize font widths EXTERNAL (File)
  */
 static int _font_widths_init_ext(run_pdf_context_t* ctx, const char* font_name) {
 
@@ -1224,7 +1222,6 @@ static int _font_widths_init_ext(run_pdf_context_t* ctx, const char* font_name) 
 
     free(line);
 
-    // use_internal = false
     ctx->font_widths = font_widths;
 
     fclose(file);
@@ -1284,20 +1281,19 @@ static int _font_widths_init_int(run_pdf_context_t* ctx, const char* font_name) 
 }
 
 static int _font_widths_init(run_pdf_context_t* ctx, const char* font_name) {
-    if (ctx->widths_type == LIB_PDF_WIDTHS_TYPE_INT) {
+    if (ctx->font_widths_type == LIB_PDF_FONT_WIDTHS_TYPE_INT) {
         return _font_widths_init_int(ctx, font_name);
     }
-    if (ctx->widths_type == LIB_PDF_WIDTHS_TYPE_EXT) {
+    if (ctx->font_widths_type == LIB_PDF_FONT_WIDTHS_TYPE_EXT) {
         return _font_widths_init_ext(ctx, font_name);
     }
-    if (ctx->widths_type == LIB_PDF_WIDTHS_TYPE_FONT) {
+    if (ctx->font_widths_type == LIB_PDF_FONT_WIDTHS_TYPE_FONT) {
         // Not implemented yet
         //return _font_widths_init_font(ctx, font_name);
     }
     ctx->font_widths = NULL;
     return 1;
 
-    //ctx->use_internal ? _font_widths_init_int(ctx, font_name) : _font_widths_init_ext(ctx, font_name);
 }
 
 static int lib_pdf_font_widths_init(run_pdf_context_t* ctx, const char* font_name) {
@@ -1313,39 +1309,32 @@ static int lib_pdf_font_widths_init(run_pdf_context_t* ctx, const char* font_nam
         return 1;
     }
 
-    //ctx->use_internal = false;
-    ctx->widths_type = LIB_PDF_WIDTHS_TYPE_DEF;
+    ctx->font_widths_type = LIB_PDF_FONT_WIDTHS_TYPE_DEF;
 
     int err = _font_widths_init(ctx, font_name);
     if (err != 0 && (
-           ctx->widths_type == LIB_PDF_WIDTHS_TYPE_NONE 
-        || ctx->widths_type == LIB_PDF_WIDTHS_TYPE_INT
-        || ctx->widths_type == LIB_PDF_WIDTHS_TYPE_EXT)) {
+           ctx->font_widths_type == LIB_PDF_FONT_WIDTHS_TYPE_NONE 
+        || ctx->font_widths_type == LIB_PDF_FONT_WIDTHS_TYPE_INT
+        || ctx->font_widths_type == LIB_PDF_FONT_WIDTHS_TYPE_EXT)) {
 
-        // none->int
-        // ext ->int
-        // int ->ext
+        // none -> int
+        // ext  -> int
+        // int  -> ext
 
-        if (ctx->widths_type == LIB_PDF_WIDTHS_TYPE_NONE) {
-            ctx->widths_type = LIB_PDF_WIDTHS_TYPE_INT;
-        } else if (ctx->widths_type == LIB_PDF_WIDTHS_TYPE_INT) {
-            ctx->widths_type = LIB_PDF_WIDTHS_TYPE_EXT;
-        } else if (ctx->widths_type == LIB_PDF_WIDTHS_TYPE_EXT) {
-            ctx->widths_type = LIB_PDF_WIDTHS_TYPE_INT;
+        if (ctx->font_widths_type == LIB_PDF_FONT_WIDTHS_TYPE_NONE) {
+            ctx->font_widths_type = LIB_PDF_FONT_WIDTHS_TYPE_INT;
+        } else if (ctx->font_widths_type == LIB_PDF_FONT_WIDTHS_TYPE_INT) {
+            ctx->font_widths_type = LIB_PDF_FONT_WIDTHS_TYPE_EXT;
+        } else if (ctx->font_widths_type == LIB_PDF_FONT_WIDTHS_TYPE_EXT) {
+            ctx->font_widths_type = LIB_PDF_FONT_WIDTHS_TYPE_INT;
         }
 
-        //ctx->use_internal = !ctx->use_internal;
         err = _font_widths_init(ctx, font_name);
     }
 
     #ifdef LIB_PDF_DEBUG
     fprintf(stderr,">> Font widths are %sinitialized\n", (ctx->font_widths == NULL ? "not " : ""));
     #endif
-
-    //else {
-    //    ctx->use_internal = true;
-    //    _font_widths_init_int(ctx, font_name);
-    //}
 
     #ifdef LIB_PDF_DEBUG
     fprintf(stderr,">> pdf_font_widths_init: end\n");
