@@ -231,7 +231,7 @@ int main(int argc, char* argv[]) {
         lib_doc_font_init(&font, font_name, font_style, font_weight, font_size);
     }
     config.font_file_name = font_file;
-    config.use_embedded = flag_font_embedded;
+    config.use_font_embedded = flag_font_embedded;
     config.use_unicode = flag_unicode;
 
     config.out_file_name = out_file_name;

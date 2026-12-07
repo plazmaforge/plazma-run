@@ -130,14 +130,9 @@ static const int times_cp1251[] = {
 typedef struct run_pdf_config_t {
     RUN_DOC_CONFIG
     bool use_unicode;
-    bool use_cmap;
-    //bool use_cmap_predef;
-
     int font_widths_type;
     int font_cmap_type;
-
-    bool use_embedded;
-    
+    bool use_font_embedded;
     const char* font_file_name;
 } run_pdf_config_t;
 
@@ -147,13 +142,9 @@ typedef struct run_pdf_config_t {
 typedef struct run_pdf_context_t {
     RUN_DOC_CONTEXT
     bool use_unicode;
-    bool use_cmap;
-    //bool use_cmap_predef;
-
     int font_widths_type;
     int font_cmap_type;
-
-    bool use_embedded;
+    bool use_font_embedded;
     const char* font_file_name;
     const int* font_widths;
 } run_pdf_context_t;
@@ -264,14 +255,11 @@ static int lib_pdf_init(run_pdf_config_t* cnf) {
     if (!cnf) {
         return 1;
     }
-    cnf->use_unicode      = false;
-    cnf->use_cmap         = false;
-    //cnf->use_cmap_predef  = false;
-
-    cnf->font_widths_type = LIB_PDF_FONT_WIDTHS_TYPE_DEF;
-    cnf->font_cmap_type   = LIB_PDF_FONT_CMAP_TYPE_DEF;
-    cnf->use_embedded     = false;
-    cnf->font_file_name   = NULL;
+    cnf->use_unicode       = false;
+    cnf->font_widths_type  = LIB_PDF_FONT_WIDTHS_TYPE_DEF;
+    cnf->font_cmap_type    = LIB_PDF_FONT_CMAP_TYPE_DEF;
+    cnf->use_font_embedded = false;
+    cnf->font_file_name    = NULL;
 
     return lib_doc_config_init((run_doc_config_t*) cnf);
 }
@@ -295,29 +283,26 @@ static int lib_pdf_ctx_init(run_pdf_config_t* cnf, run_pdf_context_t* ctx) {
     }
 
     // config -> context
-    ctx->charset          = cnf->charset;
-    ctx->encoding         = cnf->encoding;
-    ctx->encoding_id      = cnf->encoding_id;
-    ctx->title            = cnf->title;
-    ctx->margin           = cnf->margin;
-    ctx->font             = cnf->font;
-    ctx->data             = NULL;
-    ctx->size             = 0;
+    ctx->charset           = cnf->charset;
+    ctx->encoding          = cnf->encoding;
+    ctx->encoding_id       = cnf->encoding_id;
+    ctx->title             = cnf->title;
+    ctx->margin            = cnf->margin;
+    ctx->font              = cnf->font;
+    ctx->data              = NULL;
+    ctx->size              = 0;
 
-    ctx->use_unicode      = cnf->use_unicode;
-    ctx->use_cmap         = cnf->use_cmap;
-    //ctx->use_cmap_predef  = cnf->use_cmap_predef;
+    ctx->use_unicode       = cnf->use_unicode;
 
-    ctx->use_embedded     = cnf->use_embedded;
-    ctx->font_file_name   = cnf->font_file_name;
+    ctx->use_font_embedded = cnf->use_font_embedded;
+    ctx->font_file_name    = cnf->font_file_name;
 
-    ctx->out_file_name    = cnf->out_file_name;
-    ctx->out              = cnf->out;
+    ctx->out_file_name     = cnf->out_file_name;
+    ctx->out               = cnf->out;
 
-    ctx->font_widths_type = cnf->font_widths_type;
-    ctx->font_cmap_type   = cnf->font_cmap_type;;
-    
-    ctx->font_widths      = NULL;
+    ctx->font_widths_type  = cnf->font_widths_type;
+    ctx->font_cmap_type    = cnf->font_cmap_type;
+    ctx->font_widths       = NULL;
 
     return lib_pdf_prepare(ctx);
 }
@@ -1413,11 +1398,12 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
     bool use_unicode           = ctx->use_unicode;
 
     //>>
-    bool use_resolver          = true;
-    bool use_force_embedded    = true;
+    bool use_font_resolver     = true; // Use font resolver
+    bool use_font_force        = true; // Force font embedded
 
+    bool use_font_file         = false;
     bool use_font_descriptor   = false;
-    bool use_embedded          = ctx->use_embedded;
+    bool use_font_embedded     = ctx->use_font_embedded;
     const char* font_file_name = ctx->font_file_name;
     int next_ref               = 0;
     //>>
@@ -1430,20 +1416,31 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
     #endif
 
     // CHECK FONTLIB
-    char* errmsg = pdf_get_err(NULL, NULL);
-    fprintf(stderr, ">> Check FontLib: %s\n", errmsg);
-    
+    //char* errmsg = pdf_get_err(NULL, NULL);
+    //fprintf(stderr, ">> Check FontLib: %s\n", errmsg);
+
+    pdf_doc pdf;
+
+    pdf.errval          = 0;
+    pdf.width           = 0;
+    pdf.height          = 0;
+    pdf.font            = NULL;
+    pdf.cid_font        = NULL;
+    pdf.font_descriptor = NULL;
+    pdf.font_data       = NULL;
+    pdf.font_data_len   = 0;
+
     if (font_file_name == NULL) {
 
         #ifdef LIB_PDF_DEBUG
-        fprintf(stderr, ">> font file      : NULL\n");
+        fprintf(stderr, ">> Font file      : NULL\n");
         #endif
 
-        if (use_embedded) {
+        if (use_font_embedded) {
             fprintf(stderr, "Error loading font file: NULL\n");
-            if (use_resolver) {
+            if (use_font_resolver) {
                 // Try generate PDF without font file
-                use_embedded = false;
+                use_font_embedded = false;
             } else {
                 return 1;
             }
@@ -1452,27 +1449,44 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
     } else {
 
         #ifdef LIB_PDF_DEBUG
-        fprintf(stderr, ">> font file      : %s\n", font_file_name);
+        fprintf(stderr, ">> Font file      : %s\n", font_file_name);
         #endif
 
-        if (use_force_embedded) {
+        char* ttf_font_name = pdf_set_font_ttf(&pdf, font_file_name);
+
+        #ifdef LIB_PDF_DEBUG
+        fprintf(stderr, ">> Read font TTF  : %s\n", ttf_font_name);
+        #endif
+
+        if (ttf_font_name != NULL) {
+            use_font_file = true;
+        }
+
+        if (pdf.font_data == NULL) {
+            fprintf(stderr, "Error loading font file: %s\n", font_file_name);
+            if (use_font_resolver) {
+                // Try generate PDF without font file
+                use_font_embedded = false;
+            } else {
+                return 1;
+            }
+        } else {
+            font_data = pdf.font_data;
+            font_data_size = pdf.font_data_len;
+        }
+
+        if (use_font_force && pdf.font_data != NULL) {
 
             #ifdef LIB_PDF_DEBUG
             fprintf(stderr, ">> Force embedded\n");
             #endif
 
-            use_embedded = true;
+            use_font_embedded = true;
         }
-        if (use_embedded) {
 
+        if (use_font_embedded) {
 
-            pdf_doc pdf;
-            char* ttf_font_name = pdf_set_font_ttf(&pdf, font_file_name);
-
-            #ifdef LIB_PDF_DEBUG
-            fprintf(stderr, ">> Read font TTF: %s\n", ttf_font_name);
-            #endif
-
+            /*
             #ifdef LIB_PDF_DEBUG
             fprintf(stderr, ">> Reading font file: start\n");
             #endif
@@ -1481,13 +1495,13 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
             if (errval != 0) {
                     
                 fprintf(stderr, "Error loading font file: %s\n", font_file_name);
-                if (use_resolver) {
+                if (use_font_resolver) {
                     // Try generate PDF without font file
                     #ifdef LIB_PDF_DEBUG
                     fprintf(stderr, ">> Try use resolver\n");
                     #endif
 
-                    use_embedded = false;
+                    use_font_embedded = false;
                 } else {
                     return 1;
                 }
@@ -1496,6 +1510,8 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
                 fprintf(stderr, ">> Reading font file: end\n");
                 #endif
             }
+            */
+
         }
     }
 
@@ -1507,9 +1523,9 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
         use_font_descriptor = true;
     }
 
-    if (use_embedded) {
+    if (use_font_embedded) {
         use_font_descriptor = true;
-        use_unicode = true;
+        use_unicode = true; // WHY?
     }
 
     lib_unimap_t unimap;
@@ -2379,7 +2395,7 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
         len += fprintf(ctx->out, "  982\n");
         len += fprintf(ctx->out, "]\n");
 
-        if (use_embedded) {
+        if (use_font_embedded) {
             len += fprintf(ctx->out, "/FontFile2 %d 0 R\n", (ref + 1));
         }
 
@@ -2452,7 +2468,7 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
         xrefs[ref] = offset;
     }
 
-    if (use_embedded) {
+    if (use_font_embedded) {
         ref++; // 9-FileData
         len = 0;
 

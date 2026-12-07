@@ -64,6 +64,9 @@ typedef struct pdf_doc {
     cid_font_t* cid_font;
     font_descriptor_t* font_descriptor;
 
+    uint8_t* font_data;
+    size_t font_data_len;
+
     //struct flexarray objects;
     //struct pdf_object *current_font;
     //struct pdf_object *last_objects[OBJ_count];
@@ -497,7 +500,7 @@ const char* pdf_set_font_ttf_file(pdf_doc* pdf, FILE* fp, const char* path) {
         free(glyph_widths);
         free(hmtx_copy);
         free(cmap_copy);
-        //free(font_data);
+        free(font_data);
         return NULL;
     }
 
@@ -524,10 +527,11 @@ const char* pdf_set_font_ttf_file(pdf_doc* pdf, FILE* fp, const char* path) {
     //cid_obj = pdf_add_object(pdf, OBJ_cid_font);
     cid_font = (cid_font_t*) malloc(sizeof(cid_font_t));
     if (!cid_font) {
+        free(font_descriptor);
         free(glyph_widths);
         free(hmtx_copy);
         free(cmap_copy);
-        //free(font_data);
+        free(font_data);
         return NULL;
     }
 
@@ -543,8 +547,12 @@ const char* pdf_set_font_ttf_file(pdf_doc* pdf, FILE* fp, const char* path) {
     //font_obj = pdf_add_object(pdf, OBJ_font);
     font = (font_t*) malloc(sizeof(font_t));
     if (!font) {
+        free(cid_font);
+        free(font_descriptor);
+        free(glyph_widths);
         free(hmtx_copy);
         free(cmap_copy);
+        free(font_data);
         return NULL;
     }
 
@@ -564,10 +572,16 @@ const char* pdf_set_font_ttf_file(pdf_doc* pdf, FILE* fp, const char* path) {
     //font->cid_font_index = cid_obj->index;
 
     //pdf->current_font = font_obj;
-    return font->name;
     //OHA-3-END
 
-    //return NULL;
+    pdf->cid_font        = cid_font;
+    pdf->font            = font;
+    pdf->font_descriptor = font_descriptor;
+    pdf->font_data       = font_data;
+    pdf->font_data_len   = font_data_len;
+
+    return font->name;
+   
 }
 
 ////////////////////////////////////////////////////////////////////////////
