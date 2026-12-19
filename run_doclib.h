@@ -113,9 +113,19 @@ typedef struct lib_font_t {
     const char* encoding;     \
     int encoding_id;          \
     const char* title;        \
+                              \
     const char* margin;       \
     const char* margin_unit;  \
+    int margin_left;          \
+    int margin_right;         \
+    int margin_top;           \
+    int margin_bottom;        \
+                              \
     lib_font_t* font;         \
+    const char* font_name;    \
+    int font_size;            \
+    int line_offset;          \
+                              \
     bool use_charset;         \
     bool use_title;           \
     bool use_head;            \

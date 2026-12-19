@@ -141,12 +141,28 @@ typedef struct run_pdf_config_t {
  */
 typedef struct run_pdf_context_t {
     RUN_DOC_CONTEXT
+
+    //bool verbose;
+    const char* pdf_version;
+    const char* pdf_encoding;
+
     bool use_unicode;
+    const char* font_subtype;
     int font_widths_type;
     int font_cmap_type;
+
     bool use_font_embedded;
+    bool use_font_resolver;     // Use font resolver
+    bool use_font_force;        // Force font embedded
+    bool use_font_file;
+    bool use_font_descriptor;
+ 
     const char* font_file_name;
     const int* font_widths;
+
+    char* font_data;
+    size_t font_data_size;
+
 } run_pdf_context_t;
 
 typedef struct lib_font_info_t {
@@ -283,26 +299,33 @@ static int lib_pdf_ctx_init(run_pdf_config_t* cnf, run_pdf_context_t* ctx) {
     }
 
     // config -> context
-    ctx->charset           = cnf->charset;
-    ctx->encoding          = cnf->encoding;
-    ctx->encoding_id       = cnf->encoding_id;
-    ctx->title             = cnf->title;
-    ctx->margin            = cnf->margin;
-    ctx->font              = cnf->font;
-    ctx->data              = NULL;
-    ctx->size              = 0;
+    ctx->charset             = cnf->charset;
+    ctx->encoding            = cnf->encoding;
+    ctx->encoding_id         = cnf->encoding_id;
+    ctx->title               = cnf->title;
+    ctx->margin              = cnf->margin;
+    ctx->font                = cnf->font;
+    ctx->data                = NULL;
+    ctx->size                = 0;
 
-    ctx->use_unicode       = cnf->use_unicode;
+    ctx->use_unicode         = cnf->use_unicode;
 
-    ctx->use_font_embedded = cnf->use_font_embedded;
-    ctx->font_file_name    = cnf->font_file_name;
+    ctx->use_font_embedded   = cnf->use_font_embedded;
+    ctx->font_file_name      = cnf->font_file_name;
 
-    ctx->out_file_name     = cnf->out_file_name;
-    ctx->out               = cnf->out;
+    ctx->out_file_name       = cnf->out_file_name;
+    ctx->out                 = cnf->out;
 
-    ctx->font_widths_type  = cnf->font_widths_type;
-    ctx->font_cmap_type    = cnf->font_cmap_type;
-    ctx->font_widths       = NULL;
+    ctx->font_widths_type    = cnf->font_widths_type;
+    ctx->font_cmap_type      = cnf->font_cmap_type;
+    ctx->font_widths         = NULL;
+
+    ctx->use_font_resolver   = true; // Use font resolver
+    ctx->use_font_force      = true; // Force font embedded
+    ctx->use_font_file       = false;
+    ctx->use_font_descriptor = false;
+    ctx->font_data           = NULL;
+    ctx->font_data_size      = 0;
 
     return lib_pdf_prepare(ctx);
 }
@@ -357,6 +380,9 @@ static int lib_to_pt(const char* value) {
     return atoi(value);
 }
 
+static int lib_to_line_offset(int font_size) {
+    return font_size * 1.5;
+}
 
 static int _cmap_init(lib_pdf_cmap_t* cmap) {
     if (!cmap) {
@@ -1327,8 +1353,8 @@ static int lib_pdf_font_widths_init(run_pdf_context_t* ctx, const char* font_nam
 
     ctx->font_widths_type = LIB_PDF_FONT_WIDTHS_TYPE_DEF;
 
-    int err = _font_widths_init(ctx, font_name);
-    if (err != 0 && (
+    int errval = _font_widths_init(ctx, font_name);
+    if (errval != 0 && (
            ctx->font_widths_type == LIB_PDF_FONT_WIDTHS_TYPE_NONE 
         || ctx->font_widths_type == LIB_PDF_FONT_WIDTHS_TYPE_INT
         || ctx->font_widths_type == LIB_PDF_FONT_WIDTHS_TYPE_EXT)) {
@@ -1345,7 +1371,7 @@ static int lib_pdf_font_widths_init(run_pdf_context_t* ctx, const char* font_nam
             ctx->font_widths_type = LIB_PDF_FONT_WIDTHS_TYPE_INT;
         }
 
-        err = _font_widths_init(ctx, font_name);
+        errval = _font_widths_init(ctx, font_name);
     }
 
     #ifdef LIB_PDF_DEBUG
@@ -1356,91 +1382,26 @@ static int lib_pdf_font_widths_init(run_pdf_context_t* ctx, const char* font_nam
     fprintf(stderr,">> pdf_font_widths_init: end\n");
     #endif
 
-    return err;
+    return errval;
 } 
 
-int lib_pdf_body(run_pdf_context_t* ctx) {
-
-    #ifdef LIB_PDF_DEBUG
-    fprintf(stderr, ">> pdf_body: start\n");
-    #endif
-
-    bool debug = false;
-    const char* pdf_version  = "1.5";
-    const char* pdf_encoding = "WinAnsiEncoding";
-    const char* font_name    = "Helvetica";
-    const char* font_subtype = "TrueType"; //"Type1";
-    int font_size            = lib_to_pt(LIB_PDF_FONT_SIZE);
-
-    int len            = 0;
-    int offset         = 0;
-    int xref_size      = 0;
-    int xref_offset    = 0;
-    int ref            = 0;
-    int page           = 0;
-    int line           = 0;
-    int page_count     = 0;
-
-    // A4       : 595 x 842 pt, 210.0 x 297.0 mm
-    // US Latter: 612 x 792 pt, 215.9 x 279.4 mm
-    int page_width     = 612;
-    int page_height    = 792;
-
-    int margin = lib_to_pt(LIB_PDF_MARGIN); // by default: 72 pt = 1 inch 
-    int margin_left    = margin;
-    int margin_right   = margin;
-    int margin_top     = margin;
-    int margin_bottom  = margin;
-    int line_offset    = 18; // by default: font size = 12 pt, line offset = font size x 1.5
-
-    const char* encoding       = ctx->encoding;
-    int encoding_id            = ctx->encoding_id;
-    bool use_unicode           = ctx->use_unicode;
-
-    //>>
-    bool use_font_resolver     = true; // Use font resolver
-    bool use_font_force        = true; // Force font embedded
-
-    bool use_font_file         = false;
-    bool use_font_descriptor   = false;
-    bool use_font_embedded     = ctx->use_font_embedded;
-    const char* font_file_name = ctx->font_file_name;
-    int next_ref               = 0;
-    //>>
-
-    char* font_data            = NULL;
-    size_t font_data_size      = 0;
+static int lib_pdf_font_init(run_pdf_context_t* ctx, pdf_doc* pdf) {
 
     #ifdef LIB_PDF_DEBUG
     fprintf(stderr, ">> Processing font file: start\n");
     #endif
 
-    // CHECK FONTLIB
-    //char* errmsg = pdf_get_err(NULL, NULL);
-    //fprintf(stderr, ">> Check FontLib: %s\n", errmsg);
-
-    pdf_doc pdf;
-
-    pdf.errval          = 0;
-    pdf.width           = 0;
-    pdf.height          = 0;
-    pdf.font            = NULL;
-    pdf.cid_font        = NULL;
-    pdf.font_descriptor = NULL;
-    pdf.font_data       = NULL;
-    pdf.font_data_len   = 0;
-
-    if (font_file_name == NULL) {
+    if (ctx->font_file_name == NULL) {
 
         #ifdef LIB_PDF_DEBUG
         fprintf(stderr, ">> Font file      : NULL\n");
         #endif
 
-        if (use_font_embedded) {
+        if (ctx->use_font_embedded) {
             fprintf(stderr, "Error loading font file: NULL\n");
-            if (use_font_resolver) {
+            if (ctx->use_font_resolver) {
                 // Try generate PDF without font file
-                use_font_embedded = false;
+                ctx->use_font_embedded = false;
             } else {
                 return 1;
             }
@@ -1449,42 +1410,42 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
     } else {
 
         #ifdef LIB_PDF_DEBUG
-        fprintf(stderr, ">> Font file      : %s\n", font_file_name);
+        fprintf(stderr, ">> Font file      : %s\n", ctx->font_file_name);
         #endif
 
-        char* ttf_font_name = pdf_set_font_ttf(&pdf, font_file_name);
+        char* ttf_font_name = pdf_set_font_ttf(pdf, ctx->font_file_name);
 
         #ifdef LIB_PDF_DEBUG
         fprintf(stderr, ">> Read font TTF  : %s\n", ttf_font_name);
         #endif
 
         if (ttf_font_name != NULL) {
-            use_font_file = true;
+            ctx->use_font_file = true;
         }
 
-        if (pdf.font_data == NULL) {
-            fprintf(stderr, "Error loading font file: %s\n", font_file_name);
-            if (use_font_resolver) {
+        if (pdf->font_data == NULL) {
+            fprintf(stderr, "Error loading font file: %s\n", ctx->font_file_name);
+            if (ctx->use_font_resolver) {
                 // Try generate PDF without font file
-                use_font_embedded = false;
+                ctx->use_font_embedded = false;
             } else {
                 return 1;
             }
         } else {
-            font_data = pdf.font_data;
-            font_data_size = pdf.font_data_len;
+            ctx->font_data = pdf->font_data;
+            ctx->font_data_size = pdf->font_data_len;
         }
 
-        if (use_font_force && pdf.font_data != NULL) {
+        if (ctx->use_font_force && pdf->font_data != NULL) {
 
             #ifdef LIB_PDF_DEBUG
             fprintf(stderr, ">> Force embedded\n");
             #endif
 
-            use_font_embedded = true;
+            ctx->use_font_embedded = true;
         }
 
-        if (use_font_embedded) {
+        if (ctx->use_font_embedded) {
 
             /*
             #ifdef LIB_PDF_DEBUG
@@ -1519,106 +1480,219 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
     fprintf(stderr, ">> Processing font file: end\n");
     #endif
 
-    if (use_unicode) {
-        use_font_descriptor = true;
+    return 0;
+}
+
+static int lib_pdf_unimap_init(run_pdf_context_t* ctx, lib_unimap_t* unimap) {
+    #ifdef LIB_PDF_DEBUG
+    fprintf(stderr, ">> Processing unicode: start\n");
+    #endif
+
+    if (ctx->encoding_id <= 0) {
+        fprintf(stderr, "Encoding %s is not supported\n", ctx->encoding);
+        return 1;
+    }
+    lib_unimap_get_unimap_by_id(unimap, ctx->encoding_id);
+
+    #ifdef LIB_PDF_DEBUG
+    fprintf(stderr, ">> unimap.id      : %d\n", unimap->id);
+    fprintf(stderr, ">> unimap.start   : %d\n", unimap->start);
+    fprintf(stderr, ">> unimap.len     : %d\n", unimap->len);
+    #endif
+
+    #ifdef LIB_PDF_DEBUG
+    fprintf(stderr, ">> Processing unicode: end\n");
+    #endif
+
+    return 0;
+}
+
+static int lib_pdf_margin_init(run_pdf_context_t* ctx, const char* margin) {
+
+    #ifdef LIB_PDF_DEBUG
+    fprintf(stderr, ">> Processing margin: start\n");
+    #endif
+
+    if (!margin) {
+        return 1;
     }
 
-    if (use_font_embedded) {
-        use_font_descriptor = true;
-        use_unicode = true; // WHY?
+    int val = lib_to_pt(margin);
+    ctx->margin_left    = val;
+    ctx->margin_right   = val;
+    ctx->margin_top     = val;
+    ctx->margin_bottom  = val;
+
+    #ifdef LIB_PDF_DEBUG
+    fprintf(stderr, "\n");
+    fprintf(stderr, ">> margin-left: %d, margin-right: %d, margin-top: %d, margin-bottom: %d\n", 
+        ctx->margin_left, 
+        ctx->margin_right,
+        ctx->margin_top,
+        ctx->margin_bottom);
+    #endif
+
+    #ifdef LIB_PDF_DEBUG
+    fprintf(stderr, ">> Processing margin: end\n");
+    #endif
+
+    return 0;
+}
+
+static int lib_pdf_style_init(run_pdf_context_t* ctx) {
+    #ifdef LIB_PDF_DEBUG
+    fprintf(stderr, ">> Processing style: start\n");
+    #endif
+
+    if (ctx->use_margin) {
+        lib_pdf_margin_init(ctx, ctx->margin);
     }
-
-    lib_unimap_t unimap;
-    if (use_unicode) {
-
+    if (ctx->use_font) {
+        lib_font_info_t font     = lib_get_font_info(ctx->font);
 
         #ifdef LIB_PDF_DEBUG
-        fprintf(stderr, ">> Processing unicode: start\n");
+        fprintf(stderr, "\n");
+        fprintf(stderr, ">> font->name     : %s\n", font.name);
+        fprintf(stderr, ">> font->bold     : %s\n", font.bold   ? "true" : "false");
+        fprintf(stderr, ">> font->italic   : %s\n", font.italic ? "true" : "false");
         #endif
 
-        if (encoding_id <= 0) {
-            fprintf(stderr, "Encoding %s is not supported\n", encoding);
-            return 1;
+        if (font.name) {
+            ctx->font_name = font.name;
         }
-        lib_unimap_get_unimap_by_id(&unimap, encoding_id);
 
-        #ifdef LIB_PDF_DEBUG
-        fprintf(stderr, ">> unimap.id      : %d\n", unimap.id);
-        fprintf(stderr, ">> unimap.start   : %d\n", unimap.start);
-        fprintf(stderr, ">> unimap.len     : %d\n", unimap.len);
-        #endif
-
-        #ifdef LIB_PDF_DEBUG
-        fprintf(stderr, ">> Processing unicode: end\n");
-        #endif
-
+        if (ctx->font->size > 0) {
+            ctx->font_size = lib_to_pt(ctx->font->size);
+            ctx->line_offset = lib_to_line_offset(ctx->font_size);
+       }
     }
+
+    #ifdef LIB_PDF_DEBUG
+    fprintf(stderr, ">> Processing style: end\n");
+    #endif
+
+    return 0;
+}
+
+int lib_pdf_write_font(run_pdf_context_t* ctx, int ref) {
+    int len = 0;
     
+    len += fprintf(ctx->out, 
+        "%d 0 obj"
+        " <<"
+        " /Type /Font"
+        " /BaseFont /%s"
+        " /Subtype /%s"
+        " /Encoding /%s",
+        ref,
+        ctx->font_name,
+        ctx->font_subtype,
+        ctx->pdf_encoding);
 
-    if (ctx->use_style) {
+    return len;
+}
 
-        #ifdef LIB_PDF_DEBUG
-        fprintf(stderr, ">> Processing style: start\n");
-        #endif
+int lib_pdf_body(run_pdf_context_t* ctx) {
 
-        if (ctx->use_margin) {
-            margin = lib_to_pt(ctx->margin);
-            margin_left    = margin;
-            margin_right   = margin;
-            margin_top     = margin;
-            margin_bottom  = margin;
-        }
-        if (ctx->use_font) {
-            lib_font_info_t font     = lib_get_font_info(ctx->font);
+    #ifdef LIB_PDF_DEBUG
+    fprintf(stderr, ">> pdf_body: start\n");
+    #endif
 
-            #ifdef LIB_PDF_DEBUG
-            fprintf(stderr, "\n");
-            fprintf(stderr, ">> font->name     : %s\n", font.name);
-            fprintf(stderr, ">> font->bold     : %s\n", font.bold   ? "true" : "false");
-            fprintf(stderr, ">> font->italic   : %s\n", font.italic ? "true" : "false");
-            #endif
+    bool debug = false;
+    ctx->pdf_version    = "1.5";
+    ctx->pdf_encoding   = "WinAnsiEncoding";
+    ctx->font_name      = "Helvetica";
+    ctx->font_subtype   = "Type1"; // "TrueType";
+    ctx->font_size      = lib_to_pt(LIB_PDF_FONT_SIZE);
+    ctx->line_offset    = lib_to_line_offset(ctx->font_size);
 
-            if (font.name) {
-                font_name = font.name;
-            }
+    lib_pdf_margin_init(ctx, LIB_PDF_MARGIN); // by default: 72 pt = 1 inch
+    // A4       : 595 x 842 pt, 210.0 x 297.0 mm
+    // US Latter: 612 x 792 pt, 215.9 x 279.4 mm
+    int page_width     = 612;
+    int page_height    = 792;
 
-            if (ctx->font->size > 0) {
-                font_size = lib_to_pt(ctx->font->size);
-                line_offset = font_size * 1.5;
-            }
-        }
+    int len            = 0;
+    int offset         = 0;
+    int xref_size      = 0;
+    int xref_offset    = 0;
+    int ref            = 0;
+    int next_ref       = 0;
+    int page           = 0;
+    int line           = 0;
+    int page_count     = 0;
 
-        #ifdef LIB_PDF_DEBUG
-        fprintf(stderr, ">> Processing style: end\n");
-        #endif
+    int errval         = 0;
 
+    pdf_doc pdf;
+    pdf.errval          = 0;
+    pdf.width           = 0;
+    pdf.height          = 0;
+    pdf.font            = NULL;
+    pdf.cid_font        = NULL;
+    pdf.font_descriptor = NULL;
+    pdf.font_data       = NULL;
+    pdf.font_data_len   = 0;
+
+    // FONT INIT
+    errval = lib_pdf_font_init(ctx, &pdf);
+    if (errval != 0) {
+        // free ctx
+        return errval;
     }
 
-    lib_pdf_font_widths_init(ctx, ctx->font->name /*font_name*/);
+    // FONT + UNICODE INIT
+    if (ctx->use_unicode) {
+        ctx->use_font_descriptor = true;
+    }
+    if (ctx->use_font_embedded) {
+        ctx->use_font_descriptor = true;
+        ctx->use_unicode = true; // WHY?
+    }
+    if (ctx->use_unicode) {
+        ctx->pdf_encoding = "Identity-H";
+    }
 
-    int content_width  = page_width - margin_left - margin_right;
-    int content_height = page_height - margin_top - margin_bottom;
-    int line_page      = content_height / line_offset + 1;
+    // UNIMAP INIT
+    lib_unimap_t unimap;
+    if (ctx->use_unicode) {
+        errval = lib_pdf_unimap_init(ctx, &unimap);
+        if (errval != 0) {
+            // free ctx
+            return errval;
+        }
+    }
 
-    char* BUF_BT = "BT\n";                              // BEGIN
-    char  BUF_HD[128];                                  // HEADER
-    char* BUF_LF = use_unicode ? "<> Tj\n" : "() Tj\n"; // LINE FIRST
-    char  BUF_LN[128];                                  // LINE NEXT
-    char* BUF_ET = "ET\n";                              // END
+    // STYLE INIT
+    if (ctx->use_style) {
+        errval = lib_pdf_style_init(ctx);
+        if (errval != 0) {
+            // free ctx
+            return errval;
+        }
+    }
 
-    //const char* BUF_HD = "/F1 12 Tf 72 720 Td\n";  // HEADER
-    //const char* BUF_LN = "0 -18 Td\n() Tj\n";      // LINE NEXT
-    //const char* BUF_LN = "() Tj\n";                // LINE NEXT
+    lib_pdf_font_widths_init(ctx, ctx->font->name);
+
+    int content_width  = page_width - ctx->margin_left - ctx->margin_right;
+    int content_height = page_height - ctx->margin_top - ctx->margin_bottom;
+    int line_page      = content_height / ctx->line_offset + 1;
+
+    char* BUF_BT = "BT\n";                                   // BEGIN
+    char  BUF_HD[128];                                       // HEADER
+    char* BUF_LF = ctx->use_unicode ? "<> Tj\n" : "() Tj\n"; // LINE FIRST
+    char  BUF_LN[128];                                       // LINE NEXT
+    char* BUF_ET = "ET\n";                                   // END
 
     int BUF_LEN    = 0; // template len
     int BUF_LN_LEN = 0; // tempate line next len
 
     BUF_LEN += strlen(BUF_BT);
-    BUF_LEN += sprintf(BUF_HD, "/F1 %d Tf %d %d Td\n", font_size, margin_left, page_height - margin_top);
+    BUF_LEN += sprintf(BUF_HD, "/F1 %d Tf %d %d Td\n", ctx->font_size, ctx->margin_left, page_height - ctx->margin_top);
     BUF_LEN += strlen(BUF_LF);
     BUF_LEN += strlen(BUF_ET);
 
-    BUF_LN_LEN = sprintf(BUF_LN, use_unicode ? "0 -%d Td\n<> Tj\n" : "0 -%d Td\n() Tj\n", line_offset);
+    BUF_LN_LEN = sprintf(BUF_LN, ctx->use_unicode ? "0 -%d Td\n<> Tj\n" : "0 -%d Td\n() Tj\n", ctx->line_offset);
 
     int MAX_PAGE = 8192;
     int MAX_XREF = 8192;
@@ -1664,12 +1738,6 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
 
     use_break_line      = true;
 
-    //use_cmap            = use_unicode || use_break_line;
-    //use_cmap_predef     = use_unicode;
-    //if (ctx->use_cmap) {
-    //    use_cmap = true;
-    //}
-
     int cmap_type = LIB_PDF_FONT_CMAP_TYPE_DEF;
     if (   ctx->font_cmap_type == LIB_PDF_FONT_CMAP_TYPE_NONE 
         || ctx->font_cmap_type == LIB_PDF_FONT_CMAP_TYPE_INT
@@ -1683,7 +1751,7 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
     if (cmap_type == LIB_PDF_FONT_CMAP_TYPE_NONE) {
 
         // Need "glyph_id" or "widths" for "break line"
-        bool need_cmap = use_unicode || use_break_line;
+        bool need_cmap = ctx->use_unicode || use_break_line;
         if (need_cmap) {
             //if (font_file_name != NULL) {
             //    cmap_type = LIB_PDF_FONT_CMAP_TYPE_FONT;
@@ -1782,8 +1850,8 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
     while (i < ctx->size) {
 
         icode = _u8(*data); // TODO: For one byte only 
-        if (use_unicode) {
-            seq = lib_enc_to_code(&unimap, encoding_id, data, &ucode);
+        if (ctx->use_unicode) {
+            seq = lib_enc_to_code(&unimap, ctx->encoding_id, data, &ucode);
         } else {
             seq = 1;
             ucode = icode;
@@ -1856,7 +1924,7 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
                 fprintf(stderr, ">> Processing break line (%d): start\n", break_line_count);
                 #endif
 
-                _line_add(line_buf, p, font_size);
+                _line_add(line_buf, p, ctx->font_size);
                 line_buf->flush = false;
 
                 // Break Line Algo
@@ -1882,7 +1950,7 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
                 #endif
 
             } else {
-                len += (use_unicode ?  _print_idx(ctx, p->idx, false) : _print_ucode(ctx, ucode, false));
+                len += (ctx->use_unicode ?  _print_idx(ctx, p->idx, false) : _print_ucode(ctx, ucode, false));
             }
             //>>
 
@@ -1972,20 +2040,23 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
     int font_ref     = 0;
 
     // HEADER
-    len = fprintf(ctx->out, "%%PDF-%s\n", pdf_version); // '%PDF-': first '%' for fprint only (!)
+    len = fprintf(ctx->out, "%%PDF-%s\n", ctx->pdf_version); // '%PDF-': first '%' for fprint only (!)
     offset  += len;
     xrefs[ref] = offset;
 
     // Type: Catalog
     ref++; // 1-Catalog/Root
+    
+    root_ref    = ref;
     catalog_ref = ref;
-    root_ref = catalog_ref;
+    
     len = fprintf(ctx->out, "%d 0 obj << /Type /Catalog /Pages %d 0 R >> endobj\n", ref, ref + 1);
     offset  += len;
     xrefs[ref] = offset;
 
     page_count = page;
 
+    
     // Type: Pages
     ref++; // 2-Pages
     pages_ref = ref;
@@ -2009,6 +2080,7 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
         offset += len;
     }
     len = fprintf(ctx->out, "] >> endobj\n");
+
     offset  += len;
     xrefs[ref] = offset;
 
@@ -2041,7 +2113,7 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
     len += fprintf(ctx->out, "%d 0 obj << /Length %d >> stream\n", ref, pages[page - 1]);
     len += fprintf(ctx->out, "%s", BUF_BT);
     len += fprintf(ctx->out, "%s", BUF_HD);
-    len += fprintf(ctx->out, use_unicode ? "<" : "(");
+    len += fprintf(ctx->out, ctx->use_unicode ? "<" : "(");
     offset  += len;
     // >>>
 
@@ -2061,8 +2133,8 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
     while (i < ctx->size) {
 
         icode = _u8(*data);
-        if (use_unicode) {
-            seq = lib_enc_to_code(&unimap, encoding_id, data, &ucode);
+        if (ctx->use_unicode) {
+            seq = lib_enc_to_code(&unimap, ctx->encoding_id, data, &ucode);
         } else {
             seq = 1;
             ucode = icode;
@@ -2128,7 +2200,7 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
             //>>
             if (use_break_line) {
 
-                _line_add(line_buf, p, font_size);
+                _line_add(line_buf, p, ctx->font_size);
                 line_buf->flush = false;
 
                 // Break Line Algo
@@ -2151,7 +2223,7 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
                 }
 
             } else {
-                len += (use_unicode ? _print_idx(ctx, p->idx, true) : _print_ucode(ctx, ucode, true));
+                len += (ctx->use_unicode ? _print_idx(ctx, p->idx, true) : _print_ucode(ctx, ucode, true));
             }
             //>>
 
@@ -2180,7 +2252,7 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
                 // CLOSE CUR PAGE
 
                 // >>> Stream: end
-                len += fprintf(ctx->out, use_unicode ? "> Tj\n" : ") Tj\n");
+                len += fprintf(ctx->out, ctx->use_unicode ? "> Tj\n" : ") Tj\n");
                 len += fprintf(ctx->out, "%s", BUF_ET);
                 len += fprintf(ctx->out, "endstream endobj\n");
                 offset  += len;
@@ -2198,7 +2270,7 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
                 len += fprintf(ctx->out, "%d 0 obj << /Length %d >> stream\n", ref, pages[page - 1]);
                 len += fprintf(ctx->out, "%s", BUF_BT);
                 len += fprintf(ctx->out, "%s", BUF_HD);
-                len += fprintf(ctx->out, use_unicode ? "<" : "(");
+                len += fprintf(ctx->out, ctx->use_unicode ? "<" : "(");
                 offset  += len;
                 // >>>
 
@@ -2206,8 +2278,8 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
                 line++;
             }
             
-            len += fprintf(ctx->out, use_unicode ? "> Tj\n" : ") Tj\n");                        // BUF_LN_END
-            len += fprintf(ctx->out, use_unicode ? "0 -%d Td\n<" : "0 -%d Td\n(", line_offset); // BUF_LN_BEGIN
+            len += fprintf(ctx->out, ctx->use_unicode ? "> Tj\n" : ") Tj\n");                             // BUF_LN_END
+            len += fprintf(ctx->out, ctx->use_unicode ? "0 -%d Td\n<" : "0 -%d Td\n(", ctx->line_offset); // BUF_LN_BEGIN
 
             //len += fprintf(ctx->out, "0 -18 Td\n(");
             //len += fprintf(ctx->out, "(");
@@ -2238,7 +2310,7 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
 
 
     // >>> Stream: end
-    len += fprintf(ctx->out, use_unicode ? "> Tj\n" : ") Tj\n");
+    len += fprintf(ctx->out, ctx->use_unicode ? "> Tj\n" : ") Tj\n");
     len += fprintf(ctx->out, "%s", BUF_ET);
     len += fprintf(ctx->out, "endstream endobj\n");
     offset  += len;
@@ -2322,34 +2394,17 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
     ref++; // 5-Font
     len = 0;
 
-    //len += fprintf(ctx->out, "%d 0 obj << /Type /Font /Subtype /%s /BaseFont /%s /Encoding /%s", ref, font_subtype, font_name, pdf_encoding);
-    //len += fprintf(ctx->out, "%d 0 obj << /Type /Font /Subtype /%s /BaseFont /%s ", ref, font_subtype, font_name);
 
-    len += fprintf(ctx->out, "%d 0 obj << /Type /Font /BaseFont /%s", ref, font_name);
-    //len += fprintf(ctx->out, "%d 0 obj << /Type /Font /BaseFont /%s", ref, "Arial");
-    len += fprintf(ctx->out, " /Subtype /%s", font_subtype);  // REM-1
+    len = lib_pdf_write_font(ctx, ref);
 
     next_ref = ref;
-    if (use_font_descriptor) {
+    if (ctx->use_font_descriptor) {
         next_ref++; // move to FontDescriptor
         len += fprintf(ctx->out, " /FontDescriptor %d 0 R", next_ref);
     }
 
     // ToUnicode
-    if (use_unicode && use_cmap) {
-
-        //len += fprintf(ctx->out, " /Subtype /%s", "Type0");  // ROL-1
-        //len += fprintf(ctx->out, " /Subtype /%s", "Type1");
-        //len += fprintf(ctx->out, " /Subtype /%s", "TrueType");
-        //len += fprintf(ctx->out, " /Encoding /%s", "Identity-H"); // ROL-2
-
-        //next_ref = ref;
-        //if (use_font_descriptor) {
-        //    next_ref++; // move to FontDescriptor
-        //    len += fprintf(ctx->out, " /FontDescriptor %d 0 R", next_ref);
-        //}
-
-        //if (use_cmap) {
+    if (ctx->use_unicode && use_cmap) {
 
         next_ref++; // move to ToUnicode
         len += fprintf(ctx->out, " /FirstChar 0");
@@ -2370,15 +2425,18 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
 
     } else {
         //len += fprintf(ctx->out, " /Subtype /%s", font_subtype);
-        len += fprintf(ctx->out, " /Encoding /%s", pdf_encoding);
+        //len += fprintf(ctx->out, " /Encoding /%s", ctx->pdf_encoding);
     }
 
     len += fprintf(ctx->out, " >> endobj\n");
+
+
+
     offset  += len;
     xrefs[ref] = offset;
 
     // Type: FontDescriptor
-    if (use_font_descriptor) {
+    if (ctx->use_font_descriptor) {
         ref++; // 6-FontDescriptor
         len = 0;
         len += fprintf(ctx->out, "%d 0 obj\n", ref);
@@ -2395,12 +2453,11 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
         len += fprintf(ctx->out, "  982\n");
         len += fprintf(ctx->out, "]\n");
 
-        if (use_font_embedded) {
+        if (ctx->use_font_embedded) {
             len += fprintf(ctx->out, "/FontFile2 %d 0 R\n", (ref + 1));
         }
 
-        len += fprintf(ctx->out, "/FontName /%s\n", font_name);
-        //len += fprintf(ctx->out, "/FontName /%s\n", "Arial");
+        len += fprintf(ctx->out, "/FontName /%s\n", ctx->font_name);
         len += fprintf(ctx->out, "/ItalicAngle 0\n");
         len += fprintf(ctx->out, "/StemV 80\n");
         len += fprintf(ctx->out, ">> endobj\n");
@@ -2411,12 +2468,14 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
     }
 
     // Type: CMap
-    if (use_unicode && use_cmap) {
+    if (ctx->use_unicode && use_cmap) {
         ref++; // 6|7-CMap
         len = 0;
         int cmap_len = 0;
         next_ref = ref;
         next_ref++;
+
+
         len += fprintf(ctx->out, "%d 0 obj << /Length %d 0 R >> stream\n", ref, next_ref);
 
         // Set offset and reset current len before output stream data
@@ -2458,6 +2517,8 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
 
         len += fprintf(ctx->out, "endstream\n");
         len += fprintf(ctx->out, "endobj\n");
+
+
         offset  += len;
         xrefs[ref] = offset;
 
@@ -2468,7 +2529,7 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
         xrefs[ref] = offset;
     }
 
-    if (use_font_embedded) {
+    if (ctx->use_font_embedded) {
         ref++; // 9-FileData
         len = 0;
 
@@ -2481,13 +2542,13 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
 
         len += fprintf(ctx->out, "%d 0 obj\n", ref);
         len += fprintf(ctx->out, "<<\n");
-        len += fprintf(ctx->out, "/Length1 %d\n", font_data_size);
-        len += fprintf(ctx->out, "/Length %d\n", font_data_size);
+        len += fprintf(ctx->out, "/Length1 %d\n", ctx->font_data_size);
+        len += fprintf(ctx->out, "/Length %d\n", ctx->font_data_size);
         len += fprintf(ctx->out, ">>\n");
         len += fprintf(ctx->out, "stream\n");
 
-        for (int i = 0; i < font_data_size; i++) {
-            len += fprintf(ctx->out, "%c", font_data[i]);
+        for (int i = 0; i < ctx->font_data_size; i++) {
+            len += fprintf(ctx->out, "%c", ctx->font_data[i]);
         }
 
         len += fprintf(ctx->out, "\n");   // NEW-1
