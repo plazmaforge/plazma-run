@@ -1596,6 +1596,39 @@ int lib_pdf_write_font(run_pdf_context_t* ctx, int ref) {
     return len;
 }
 
+bool lib_pdf_is_valid_font_cmap_type(int font_cmap_type) {
+    return (   font_cmap_type == LIB_PDF_FONT_CMAP_TYPE_NONE 
+        || font_cmap_type == LIB_PDF_FONT_CMAP_TYPE_INT
+        || font_cmap_type == LIB_PDF_FONT_CMAP_TYPE_PREDEF
+        || font_cmap_type == LIB_PDF_FONT_CMAP_TYPE_EXT
+        || font_cmap_type == LIB_PDF_FONT_CMAP_TYPE_FONT
+    );
+}
+
+static int lib_pdf_font_cmap_type_init(run_pdf_context_t* ctx) {
+    //int cmap_type = LIB_PDF_FONT_CMAP_TYPE_DEF;
+    if (!lib_pdf_is_valid_font_cmap_type(ctx->font_cmap_type)) {
+        ctx->font_cmap_type = LIB_PDF_FONT_CMAP_TYPE_DEF;
+    }
+
+    if (ctx->font_cmap_type == LIB_PDF_FONT_CMAP_TYPE_NONE) {
+
+        // Need "glyph_id" or "widths" for "break line"
+        bool need_cmap = ctx->use_unicode || ctx->use_break_line;
+        if (need_cmap) {
+            //if (ctx->font_file_name != NULL) {
+            //    ctx->font_cmap_type = LIB_PDF_FONT_CMAP_TYPE_FONT;
+            //}
+            ctx->font_cmap_type = LIB_PDF_FONT_CMAP_TYPE_PREDEF;
+        }
+    }
+
+    ctx->use_font_cmap            = ctx->font_cmap_type > 0;
+    ctx->use_font_cmap_predef     = ctx->font_cmap_type == LIB_PDF_FONT_CMAP_TYPE_PREDEF;
+
+    return 0;
+}
+
 int lib_pdf_body(run_pdf_context_t* ctx) {
 
     #ifdef LIB_PDF_DEBUG
@@ -1711,11 +1744,6 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
     bool new_line;          // Start new line flag
     bool new_page;          // Start new page flag
 
-    //bool use_break_line;    // Use break line       : when (line_width > body_width)
-    //bool use_cmap;          // Use CMap
-    //bool use_cmap_predef;   // Use CMap predef mode
-    //bool use_widths;        // Use CMap widths
-
     // Init
     page_len   = 0;
     page       = 1;
@@ -1741,41 +1769,42 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
     char* data          = ctx->data;
 
     ctx->use_break_line      = true;
+    lib_pdf_font_cmap_type_init(ctx);
 
-    int cmap_type = LIB_PDF_FONT_CMAP_TYPE_DEF;
-    if (   ctx->font_cmap_type == LIB_PDF_FONT_CMAP_TYPE_NONE 
-        || ctx->font_cmap_type == LIB_PDF_FONT_CMAP_TYPE_INT
-        || ctx->font_cmap_type == LIB_PDF_FONT_CMAP_TYPE_PREDEF
-        || ctx->font_cmap_type == LIB_PDF_FONT_CMAP_TYPE_EXT
-        || ctx->font_cmap_type == LIB_PDF_FONT_CMAP_TYPE_FONT
-    ) {
-        cmap_type = ctx->font_cmap_type;
-    }
+    // int cmap_type = LIB_PDF_FONT_CMAP_TYPE_DEF;
+    // if (   ctx->font_cmap_type == LIB_PDF_FONT_CMAP_TYPE_NONE 
+    //     || ctx->font_cmap_type == LIB_PDF_FONT_CMAP_TYPE_INT
+    //     || ctx->font_cmap_type == LIB_PDF_FONT_CMAP_TYPE_PREDEF
+    //     || ctx->font_cmap_type == LIB_PDF_FONT_CMAP_TYPE_EXT
+    //     || ctx->font_cmap_type == LIB_PDF_FONT_CMAP_TYPE_FONT
+    // ) {
+    //     cmap_type = ctx->font_cmap_type;
+    // }
 
-    if (cmap_type == LIB_PDF_FONT_CMAP_TYPE_NONE) {
+    // if (cmap_type == LIB_PDF_FONT_CMAP_TYPE_NONE) {
 
-        // Need "glyph_id" or "widths" for "break line"
-        bool need_cmap = ctx->use_unicode || ctx->use_break_line;
-        if (need_cmap) {
-            //if (font_file_name != NULL) {
-            //    cmap_type = LIB_PDF_FONT_CMAP_TYPE_FONT;
-            //}
-            cmap_type = LIB_PDF_FONT_CMAP_TYPE_PREDEF;
-        }
-    }
+    //     // Need "glyph_id" or "widths" for "break line"
+    //     bool need_cmap = ctx->use_unicode || ctx->use_break_line;
+    //     if (need_cmap) {
+    //         //if (font_file_name != NULL) {
+    //         //    cmap_type = LIB_PDF_FONT_CMAP_TYPE_FONT;
+    //         //}
+    //         cmap_type = LIB_PDF_FONT_CMAP_TYPE_PREDEF;
+    //     }
+    // }
 
-    ctx->use_font_cmap            = cmap_type > 0;
-    ctx->use_font_cmap_predef     = cmap_type == LIB_PDF_FONT_CMAP_TYPE_PREDEF;
+    // ctx->use_font_cmap            = cmap_type > 0;
+    // ctx->use_font_cmap_predef     = cmap_type == LIB_PDF_FONT_CMAP_TYPE_PREDEF;
 
     int body_width      = content_width * 1000; // width in 1/1000 pt
 
     #ifdef LIB_PDF_DEBUG
     fprintf(stderr, "\n");
-    fprintf(stderr, ">> use_break_line : %s\n", (ctx->use_break_line ? "true" : "false"));
-    fprintf(stderr, ">> content_width  : %d\n", content_width);
-    fprintf(stderr, ">> body_width     : %d\n", body_width);
-    fprintf(stderr, ">> use_cmap       : %s\n", (ctx->use_font_cmap ? "true" : "false"));
-    fprintf(stderr, ">> use_predef     : %s\n", (ctx->use_font_cmap_predef ? "true" : "false"));
+    fprintf(stderr, ">> use_break_line       : %s\n", (ctx->use_break_line ? "true" : "false"));
+    fprintf(stderr, ">> content_width        : %d\n", content_width);
+    fprintf(stderr, ">> body_width           : %d\n", body_width);
+    fprintf(stderr, ">> use_font_cmap        : %s\n", (ctx->use_font_cmap ? "true" : "false"));
+    fprintf(stderr, ">> use_font_cmap_predef : %s\n", (ctx->use_font_cmap_predef ? "true" : "false"));
 
     #endif
 
