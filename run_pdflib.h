@@ -302,7 +302,7 @@ static int lib_pdf_prepare(run_pdf_context_t* ctx) {
         ctx->font->unit = lib_pdf_unitdef(ctx->font->size);
     }
 
-    return lib_doc_context_prepare((run_doc_context_t*) ctx);
+    return lib_doc_context_init((run_doc_context_t*) ctx);
 }
 
 static int lib_pdf_ctx_init(run_pdf_config_t* cnf, run_pdf_context_t* ctx) {

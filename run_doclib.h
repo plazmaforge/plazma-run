@@ -108,6 +108,7 @@ typedef struct lib_font_t {
     
 
 #define RUN_DOC_CONTEXT       \
+    run_doc_config_t cnf;     \
     int mode;                 \
     const char* charset;      \
     const char* encoding;     \
@@ -577,13 +578,10 @@ static int lib_doc_config_init(run_doc_config_t* cnf) {
     return 0;
 }
 
-static int lib_doc_context_prepare(run_doc_context_t* ctx) {
+static int lib_doc_context_init(run_doc_context_t* ctx) {
     if (!ctx) {
         return 1;
     }
-
-    //ctx->margin_unit = lib_rtf_unitdef(ctx->margin);
-    //ctx->font->unit   = lib_rtf_unitdef(ctx->font->size);
 
     ctx->use_charset        = ctx->charset;
     ctx->use_title          = ctx->title;

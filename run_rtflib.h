@@ -54,7 +54,7 @@ static int lib_rtf_prepare(run_rtf_context_t* ctx) {
         return 1;
     }
 
-    int error = lib_doc_context_prepare((run_doc_context_t*) ctx);
+    int error = lib_doc_context_init((run_doc_context_t*) ctx);
     if (error != 0) {
         return error;
     }
