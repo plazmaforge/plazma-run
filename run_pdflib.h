@@ -1659,6 +1659,10 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
     fprintf(stderr, ">> pdf_body: start\n");
     #endif
 
+    /////////////////////////////////////////////////////////////////////////////////////////////////
+    // INIT: BEGIN
+    /////////////////////////////////////////////////////////////////////////////////////////////////
+
     bool debug = false;
     ctx->pdf_version    = "1.5";
     ctx->pdf_encoding   = "WinAnsiEncoding";
@@ -1666,19 +1670,10 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
     ctx->font_subtype   = "Type1"; // "TrueType";
     ctx->font_size      = lib_to_pt(LIB_PDF_FONT_SIZE);
     ctx->line_offset    = lib_to_line_offset(ctx->font_size);
+    ctx->use_break_line = true;
 
     lib_pdf_margin_init(ctx, LIB_PDF_MARGIN); // by default: 72 pt = 1 inch
     lib_pdf_page_init(ctx, "A4");             // by default: A4
-
-    // // A4       : 595 x 842 pt, 210.0 x 297.0 mm
-    // // US Latter: 612 x 792 pt, 215.9 x 279.4 mm
-    // int page_width     = 612;
-    // int page_height    = 792;
-
-    // int content_width  = page_width - ctx->margin_left - ctx->margin_right;
-    // int content_height = page_height - ctx->margin_top - ctx->margin_bottom;
-    // int line_page      = content_height / ctx->line_offset + 1;
-    // int body_width     = content_width * 1000; // width in 1/1000 pt
 
     int len            = 0;
     int offset         = 0;
@@ -1704,6 +1699,20 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
 
     // FONT INIT
     errval = lib_pdf_font_init(ctx, &pdf);
+    if (errval != 0) {
+        // free ctx
+        return errval;
+    }
+
+    // FONT CMAP TYPE INIT
+    errval = lib_pdf_font_cmap_type_init(ctx);
+    if (errval != 0) {
+        // free ctx
+        return errval;
+    }
+
+    // FONT WIDTH INIT
+    errval = lib_pdf_font_widths_init(ctx, ctx->font->name);
     if (errval != 0) {
         // free ctx
         return errval;
@@ -1740,7 +1749,19 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
         }
     }
 
-    lib_pdf_font_widths_init(ctx, ctx->font->name);
+    #ifdef LIB_PDF_DEBUG
+    fprintf(stderr, "\n");
+    fprintf(stderr, ">> use_break_line       : %s\n", (ctx->use_break_line ? "true" : "false"));
+    fprintf(stderr, ">> content_width        : %d\n", ctx->content_width);
+    fprintf(stderr, ">> body_width           : %d\n", ctx->body_width);
+    fprintf(stderr, ">> use_font_cmap        : %s\n", (ctx->use_font_cmap ? "true" : "false"));
+    fprintf(stderr, ">> use_font_cmap_predef : %s\n", (ctx->use_font_cmap_predef ? "true" : "false"));
+    #endif
+
+    /////////////////////////////////////////////////////////////////////////////////////////////////
+    // INIT: END
+    /////////////////////////////////////////////////////////////////////////////////////////////////
+
 
     char* BUF_BT = "BT\n";                                   // BEGIN
     char  BUF_HD[128];                                       // HEADER
@@ -1795,18 +1816,8 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
     int seq             = 0; // sequence of char
     char* data          = ctx->data;
 
-    ctx->use_break_line      = true;
-    lib_pdf_font_cmap_type_init(ctx);
-
-    #ifdef LIB_PDF_DEBUG
-    fprintf(stderr, "\n");
-    fprintf(stderr, ">> use_break_line       : %s\n", (ctx->use_break_line ? "true" : "false"));
-    fprintf(stderr, ">> content_width        : %d\n", ctx->content_width);
-    fprintf(stderr, ">> body_width           : %d\n", ctx->body_width);
-    fprintf(stderr, ">> use_font_cmap        : %s\n", (ctx->use_font_cmap ? "true" : "false"));
-    fprintf(stderr, ">> use_font_cmap_predef : %s\n", (ctx->use_font_cmap_predef ? "true" : "false"));
-
-    #endif
+    //ctx->use_break_line      = true;
+    //lib_pdf_font_cmap_type_init(ctx);
 
     if (ctx->use_font_cmap) {
 
