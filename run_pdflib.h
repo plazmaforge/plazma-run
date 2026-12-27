@@ -146,6 +146,14 @@ typedef struct run_pdf_context_t {
     const char* pdf_version;
     const char* pdf_encoding;
 
+    int page_width;
+    int page_height;
+
+    int content_width;
+    int content_height;
+    int line_page;
+    int body_width;              // width in 1/1000 pt
+
     bool use_unicode;
     bool use_break_line;         // Use break line       : when (line_width > body_width)
     bool use_font_cmap;          // Use CMap
@@ -1543,6 +1551,22 @@ static int lib_pdf_margin_init(run_pdf_context_t* ctx, const char* margin) {
     return 0;
 }
 
+static int lib_pdf_page_init(run_pdf_context_t* ctx, const char* format) {
+
+    // A4       : 595 x 842 pt, 210.0 x 297.0 mm
+    // US Latter: 612 x 792 pt, 215.9 x 279.4 mm
+    ctx->page_width     = 612;
+    ctx->page_height    = 792;
+
+    ctx->content_width  = ctx->page_width - ctx->margin_left - ctx->margin_right;
+    ctx->content_height = ctx->page_height - ctx->margin_top - ctx->margin_bottom;
+    ctx->line_page      = ctx->content_height / ctx->line_offset + 1;
+    ctx->body_width     = ctx->content_width * 1000; // width in 1/1000 pt
+
+    return 0;
+
+}
+
 static int lib_pdf_style_init(run_pdf_context_t* ctx) {
     #ifdef LIB_PDF_DEBUG
     fprintf(stderr, ">> Processing style: start\n");
@@ -1644,10 +1668,17 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
     ctx->line_offset    = lib_to_line_offset(ctx->font_size);
 
     lib_pdf_margin_init(ctx, LIB_PDF_MARGIN); // by default: 72 pt = 1 inch
-    // A4       : 595 x 842 pt, 210.0 x 297.0 mm
-    // US Latter: 612 x 792 pt, 215.9 x 279.4 mm
-    int page_width     = 612;
-    int page_height    = 792;
+    lib_pdf_page_init(ctx, "A4");             // by default: A4
+
+    // // A4       : 595 x 842 pt, 210.0 x 297.0 mm
+    // // US Latter: 612 x 792 pt, 215.9 x 279.4 mm
+    // int page_width     = 612;
+    // int page_height    = 792;
+
+    // int content_width  = page_width - ctx->margin_left - ctx->margin_right;
+    // int content_height = page_height - ctx->margin_top - ctx->margin_bottom;
+    // int line_page      = content_height / ctx->line_offset + 1;
+    // int body_width     = content_width * 1000; // width in 1/1000 pt
 
     int len            = 0;
     int offset         = 0;
@@ -1711,10 +1742,6 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
 
     lib_pdf_font_widths_init(ctx, ctx->font->name);
 
-    int content_width  = page_width - ctx->margin_left - ctx->margin_right;
-    int content_height = page_height - ctx->margin_top - ctx->margin_bottom;
-    int line_page      = content_height / ctx->line_offset + 1;
-
     char* BUF_BT = "BT\n";                                   // BEGIN
     char  BUF_HD[128];                                       // HEADER
     char* BUF_LF = ctx->use_unicode ? "<> Tj\n" : "() Tj\n"; // LINE FIRST
@@ -1725,7 +1752,7 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
     int BUF_LN_LEN = 0; // tempate line next len
 
     BUF_LEN += strlen(BUF_BT);
-    BUF_LEN += sprintf(BUF_HD, "/F1 %d Tf %d %d Td\n", ctx->font_size, ctx->margin_left, page_height - ctx->margin_top);
+    BUF_LEN += sprintf(BUF_HD, "/F1 %d Tf %d %d Td\n", ctx->font_size, ctx->margin_left, ctx->page_height - ctx->margin_top);
     BUF_LEN += strlen(BUF_LF);
     BUF_LEN += strlen(BUF_ET);
 
@@ -1771,38 +1798,11 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
     ctx->use_break_line      = true;
     lib_pdf_font_cmap_type_init(ctx);
 
-    // int cmap_type = LIB_PDF_FONT_CMAP_TYPE_DEF;
-    // if (   ctx->font_cmap_type == LIB_PDF_FONT_CMAP_TYPE_NONE 
-    //     || ctx->font_cmap_type == LIB_PDF_FONT_CMAP_TYPE_INT
-    //     || ctx->font_cmap_type == LIB_PDF_FONT_CMAP_TYPE_PREDEF
-    //     || ctx->font_cmap_type == LIB_PDF_FONT_CMAP_TYPE_EXT
-    //     || ctx->font_cmap_type == LIB_PDF_FONT_CMAP_TYPE_FONT
-    // ) {
-    //     cmap_type = ctx->font_cmap_type;
-    // }
-
-    // if (cmap_type == LIB_PDF_FONT_CMAP_TYPE_NONE) {
-
-    //     // Need "glyph_id" or "widths" for "break line"
-    //     bool need_cmap = ctx->use_unicode || ctx->use_break_line;
-    //     if (need_cmap) {
-    //         //if (font_file_name != NULL) {
-    //         //    cmap_type = LIB_PDF_FONT_CMAP_TYPE_FONT;
-    //         //}
-    //         cmap_type = LIB_PDF_FONT_CMAP_TYPE_PREDEF;
-    //     }
-    // }
-
-    // ctx->use_font_cmap            = cmap_type > 0;
-    // ctx->use_font_cmap_predef     = cmap_type == LIB_PDF_FONT_CMAP_TYPE_PREDEF;
-
-    int body_width      = content_width * 1000; // width in 1/1000 pt
-
     #ifdef LIB_PDF_DEBUG
     fprintf(stderr, "\n");
     fprintf(stderr, ">> use_break_line       : %s\n", (ctx->use_break_line ? "true" : "false"));
-    fprintf(stderr, ">> content_width        : %d\n", content_width);
-    fprintf(stderr, ">> body_width           : %d\n", body_width);
+    fprintf(stderr, ">> content_width        : %d\n", ctx->content_width);
+    fprintf(stderr, ">> body_width           : %d\n", ctx->body_width);
     fprintf(stderr, ">> use_font_cmap        : %s\n", (ctx->use_font_cmap ? "true" : "false"));
     fprintf(stderr, ">> use_font_cmap_predef : %s\n", (ctx->use_font_cmap_predef ? "true" : "false"));
 
@@ -1961,7 +1961,7 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
                 line_buf->flush = false;
 
                 // Break Line Algo
-                if (line_buf->width >= body_width) {
+                if (line_buf->width >= ctx->body_width) {
                     //>>
                     _line_break(line_buf);
                     line_buf->flush = true;
@@ -2004,7 +2004,7 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
             }
 
             len += BUF_LN_LEN;
-            if (line > line_page) {
+            if (line > ctx->line_page) {
 
                 //if (page + 1 > max_page) {
                 //    break;
@@ -2127,7 +2127,7 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
         // Type: Page
         ref++; // 3-Page<N>
         contents_ref++;
-        len = fprintf(ctx->out, "%d 0 obj << /Type /Page /Contents %d 0 R /MediaBox [0 0 %d %d] /Parent %d 0 R /Resources << /Font << /F1 %d 0 R >> >> >> endobj\n", ref, contents_ref, page_width, page_height, pages_ref, font_ref);
+        len = fprintf(ctx->out, "%d 0 obj << /Type /Page /Contents %d 0 R /MediaBox [0 0 %d %d] /Parent %d 0 R /Resources << /Font << /F1 %d 0 R >> >> >> endobj\n", ref, contents_ref, ctx->page_width, ctx->page_height, pages_ref, font_ref);
         offset += len;
         xrefs[ref] = offset;
     }
@@ -2237,7 +2237,7 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
                 line_buf->flush = false;
 
                 // Break Line Algo
-                if (line_buf->width  >= body_width) {
+                if (line_buf->width  >= ctx->body_width) {
                     //>>
                     _line_break(line_buf);
                     line_buf->flush = true;
@@ -2277,7 +2277,7 @@ int lib_pdf_body(run_pdf_context_t* ctx) {
             }
 
             //fprintf(stderr, "[BR]: %d\n", i);
-            if (line > line_page) {
+            if (line > ctx->line_page) {
                 //if (page + 1 > max_page) {
                 //    break;
                 //}
